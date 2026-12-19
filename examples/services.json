@@ -1,0 +1,23 @@
+{
+  "hostname": "backup-host",
+  "timezone": "UTC",
+  "repository_root": "rclone:backup-drive:Backups/backup-host",
+  "defaults": {
+    "password_file": "/credentials/restic-password"
+  },
+  "shared_mounts": [
+    { "source": "./config/jobs.json", "target": "/config/jobs.json" },
+    { "source": "./credentials", "target": "/credentials", "writable": true },
+    { "source": "./state", "target": "/state", "writable": true },
+    { "source": "./restore", "target": "/restore", "writable": true },
+    { "source": "./repositories", "target": "/repositories", "writable": true }
+  ],
+  "jobs": {
+    "files": {
+      "schedule": "03:00",
+      "rclone_config": "/credentials/rclone.conf",
+      "mounts": { "/sources/files": "./source-files" },
+      "initialize": true
+    }
+  }
+}
