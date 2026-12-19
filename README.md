@@ -4,6 +4,19 @@ Schedule a folder backup to Google Drive and restore a file to check it. The exa
 `ghcr.io/matthew-ngzc/restic-rclone-backup:latest` image on Linux `amd64` or
 `arm64`.
 
+## Setup outline
+
+1. [Install the tools and create the backup directory](#step-1-create-the-backup-directory).
+2. [Set the Restic password in `.env`](#step-2-set-the-restic-password-in-env).
+3. [Set up the backup job](#step-3-set-up-the-file-job-in-servicesjson).
+4. [Connect Google Drive or choose local storage](#step-4-provide-storage-credentials).
+5. [Generate the config and start Compose](#step-5-generate-the-config-and-start-the-backup-service).
+6. [Confirm the first backup](#step-6-confirm-the-first-backup).
+7. [Restore and check a file](#step-7-restore-and-check-the-sample-file).
+8. [Apply changes when you edit a job](#step-8-apply-changes-when-you-edit-a-job).
+
+[Optional setup for exports, retention, and alerts](#add-an-export-retention-or-alerts)
+
 Edit `services.json` when you add or change a job. The renderer creates the
 files that Compose and the image read.
 
