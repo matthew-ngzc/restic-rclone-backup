@@ -1,27 +1,39 @@
 # Restic and rclone backup image
 
-Run one backup service in a Compose project to schedule several independent jobs. Each job has its own sources, repository, and retention policy. The runner executes jobs in sequence, retries failed jobs, and catches up once after downtime. It uses Restic to encrypt data and rclone for destinations such as Google Drive.
+This image runs several independent Restic backup jobs on a schedule. Each job has its own sources, repository, password, and optional retention policy. The runner verifies each snapshot before marking it complete, retries failed jobs, and catches up once after downtime.
 
-## Configure a deployment
+## Public image
 
-Build the image with `docker build -t restic-rclone-backup:local .`. Add the image as a service in the consumer's Compose project.
+The reviewed image is published for both Linux `amd64` and `arm64`:
 
-```yaml
-services:
-  backup:
-    image: restic-rclone-backup:local
-    init: true
-    restart: unless-stopped
-    volumes:
-      - backup-state:/state
-      - ./jobs.json:/config/jobs.json:ro
-      - ${BACKUP_CREDENTIALS_DIR:?set BACKUP_CREDENTIALS_DIR}:/credentials
-      - ${APP_DATA_DIR:?set APP_DATA_DIR}:/sources/app:ro
-volumes:
-  backup-state:
+```text
+ghcr.io/matthew-ngzc/restic-rclone-backup:0.1.0
 ```
 
-The image runs as UID and GID 1000. Give that account access to the sources, credentials, and state volume. Mount a host path or share an app's named volume read-only to make it visible inside the container. Run an app-consistent export for live databases. An optional `export_command` array can write to `BACKUP_EXPORT_DIR`, which the runner includes in that job's backup. Supply any app-specific tools through a derived image or a mounted exporter.
+Docker can pull this image without a registry login. Pin a version or digest
+for scheduled backups. The `latest` tag follows the main branch.
+
+## Set up a host
+
+Create the configuration, credentials, and restore directories on the host.
+
+```sh
+umask 077
+mkdir -p "$HOME/app-backup/config" "$HOME/app-backup/credentials" "$HOME/app-backup/restore"
+cd "$HOME/app-backup"
+```
+
+The container runs as UID:GID `1000:1000`. If your Linux user has different IDs,
+set `user: "1001:1001"` using the values from `id -u` and `id -g`. In that
+case, mount a host directory owned by that user at `/state` in place of the
+named volume. The container needs read access to source files and write access
+to its state, credentials, and restore directories.
+
+Save a unique Restic password in your password manager and as one line in
+`credentials/restic-password`. Set the file to mode `0600`. If you're using an
+existing repository, use its existing password.
+
+Create `config/jobs.json` and edit the host name, timezone, schedule, and Drive path.
 
 ```json
 {
@@ -40,83 +52,132 @@ The image runs as UID and GID 1000. Give that account access to the sources, cre
 }
 ```
 
-Authorize the chosen Drive account with `rclone config` and place its config and the Restic password in the private credentials directory. rclone needs write access there to refresh its OAuth credentials. With the `drive.file` scope, let rclone create the new folders. Keep a recovery copy of the Restic password outside the host and Drive.
+Create `compose.yaml` in the same directory. Replace `/path/to/your/app-data`
+with the existing host directory you want to back up.
 
-Set `initialize` only for a destination you intend to create. After a job has opened its repository, the state volume records that fact and the runner treats a missing repository as an error.
+```yaml
+services:
+  backup:
+    image: ghcr.io/matthew-ngzc/restic-rclone-backup:0.1.0
+    init: true
+    restart: unless-stopped
+    environment:
+      RCLONE_CONFIG: /credentials/rclone.conf
+    volumes:
+      - backup-state:/state
+      - type: bind
+        source: ./config/jobs.json
+        target: /config/jobs.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./credentials
+        target: /credentials
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /path/to/your/app-data
+        target: /sources/app
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./restore
+        target: /restore
+        bind:
+          create_host_path: false
 
-Use `docker compose run --rm backup check-config` to validate job settings, then `docker compose run --rm backup run app` for a first backup. Start the scheduler with `docker compose up -d`. Keep the named volume across recreations for the schedule and repository history.
+volumes:
+  backup-state:
+```
 
-## Retention
+Run rclone's setup. Name the remote `backup-drive`, choose Google Drive,
+and authorize your backup account. rclone saves and refreshes its OAuth
+credentials in the mounted `credentials` directory.
 
-Retention is optional per job. Leave out `retention` to keep every snapshot.
-Each count defaults to zero. Setting a positive count turns on expiration
-according to the tiers you choose. The next successful backup applies the
-policy to the job's existing snapshots. For a document archive with a
-longer recovery window, use a policy such as this one.
+```sh
+docker compose run --rm --entrypoint rclone backup \
+  --config /credentials/rclone.conf config
+```
+
+For a headless host, follow the displayed `rclone authorize` instructions on
+a machine with a browser. Use `drive.file` for new folders that rclone will
+create. [rclone Google Drive setup](https://rclone.org/drive/) · [Headless authorization](https://rclone.org/remote_setup/)
+
+Validate the config, initialize the repository with the first backup, and start the scheduler:
+
+```sh
+docker compose run --rm backup check-config
+docker compose run --rm backup run app
+docker compose up -d
+```
+
+`initialize: true` allows that first run to create the repository. Set it only for a destination you intend to create. Once opened, the state volume records the repository and a missing repository is treated as an error. Keep `backup-state` across container recreations.
+
+Add more jobs under `jobs` with separate repository paths, source bindings, and (if needed) credentials. A source can be an application volume or host directory mounted read-only. For live databases, use an app-consistent export: `export_command` may write files below `BACKUP_EXPORT_DIR`, and those files are included in that job's snapshot. Supply the exporter through a derived image or another mounted executable.
+
+## Restore with Compose
+
+The restore directory is mounted at `/restore` by the example Compose file. After checking the available snapshots, restore a verified snapshot into it:
+
+```sh
+docker compose run --rm --entrypoint restic backup \
+  --repo 'rclone:backup-drive:Backups/my-host/app' \
+  --password-file /credentials/restic-password \
+  snapshots --host my-host --tag backup-app-verified
+
+docker compose run --rm --entrypoint restic backup \
+  --repo 'rclone:backup-drive:Backups/my-host/app' \
+  --password-file /credentials/restic-password \
+  restore SNAPSHOT_ID \
+  --target /restore --verify
+```
+
+Replace `SNAPSHOT_ID` with a verified ID from the first command. Inspect the
+`restore` directory before putting files back into service. On a replacement
+machine, reauthorize rclone and recover the existing Restic password. Use the
+same repository and host/tag filters to find your snapshots.
+
+## Optional retention
+
+Omit `retention` to keep every verified snapshot. To enable cleanup, add only the tiers you need; counts default to zero:
 
 ```json
 "retention": {
   "daily": 7,
   "weekly": 4,
+  "fortnightly": 0,
   "monthly": 6,
   "yearly": 2
 }
 ```
 
-The runner keeps the latest verified snapshot per date in the daily window,
-which ends on the latest verified backup's local date. It then selects one
-snapshot per older period in order of increasing length. Each tier looks
-before the oldest period selected by the previous tier. Empty periods have
-no recovery point, so it can take time to fill every tier.
+Daily counts use dates in the job's timezone. Weekly, fortnightly, monthly, and
+yearly counts keep one verified snapshot per older period. The next successful
+backup applies the policy to existing snapshots.
 
-Weeks start on Monday. Fortnights are fixed 14-day periods starting from
-Monday, January 5, 1970. Months and years follow the calendar. The job's
-timezone defines date boundaries. Omit a tier or set it to zero to skip it.
-For example, `"retention": {"monthly": 3}` keeps one verified backup per
-calendar month for up to three months with snapshots. The job still makes
-backups on its regular schedule.
+## Optional Healthchecks.io monitoring
 
-## Healthchecks.io monitoring
-
-Create one Healthchecks.io check per backup job. Use the job's schedule and
-timezone. For a job scheduled at 03:00, enter `0 3 * * *` and allow enough
-grace time for earlier jobs in the queue and for the backup to finish.
-
-Save the check's private HTTPS ping URL as a single line in a file in the
-mounted credentials directory. Add the file path to that job's config.
+Create one Healthchecks.io check per job, using the job's timezone and schedule (for example, `0 3 * * *` for `03:00`). Put the private ping URL on one line in the credentials directory and add this field to the job:
 
 ```json
 "healthchecks_url_file": "/credentials/app-healthchecks-url"
 ```
 
-The runner sends a start signal, then reports success after snapshot
-verification and any configured cleanup. A failed backup sends a failure
-signal. Healthchecks.io can also alert when the job never starts. Omit the
-field to disable monitoring. If a ping fails, the backup proceeds and the
-runner logs a warning without including the private URL. [Healthchecks.io ping API](https://healthchecks.io/docs/http_api/)
+The runner reports start, success after verification/cleanup, and failure. Omit the field to disable monitoring. A ping failure logs a warning and does not cancel the backup. See the [Healthchecks.io ping API](https://healthchecks.io/docs/http_api/).
 
-## Restore a snapshot
+## Maintainer CI and releases
 
-Configure Restic and rclone on a recovery machine. Set `RCLONE_CONFIG` to the authorized rclone config, `RESTIC_PASSWORD_FILE` to the recovered password file, and `RESTIC_REPOSITORY` to the job's repository. Select and restore a verified snapshot.
+- Pull requests run unit tests and a backup-and-restore smoke test in CI.
+- A push to `main` publishes the multi-architecture image as `latest`.
+- A `vX.Y.Z` tag publishes that version tag and creates the matching GitHub release.
 
-```sh
-restic snapshots --tag backup-app-verified
-restic restore SNAPSHOT_ID --target /path/to/private-restore --verify
-```
-
-After verifying the restored files, follow the application's recovery instructions for its export and files.
-
-## Test locally
-
-Build the image, then run the smoke test with Docker available.
+To run the same smoke test locally:
 
 ```sh
 docker build -t restic-rclone-backup:local .
 python3 tests/smoke.py restic-rclone-backup:local
 ```
 
-The test runs scheduled jobs against disposable local rclone repositories, verifies that a failed job leaves later jobs runnable, and restores backed-up files. It uses no Google Drive credentials.
-
-## Release
-
-Build for Linux ARM64 for the Pi and Linux AMD64 if x86 hosts will use the same tag. The consumer can pin a reviewed release tag or digest in Compose. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+The test uses disposable local repositories and no cloud credentials.
