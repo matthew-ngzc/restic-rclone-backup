@@ -12,10 +12,10 @@ Schedule a folder backup to Google Drive and restore a file to check it. The exa
 4. [Connect Google Drive or choose local storage](#step-4-connect-google-drive).
 5. [Generate the config and start Compose](#step-5-generate-the-config-and-start-the-backup-service).
 6. [Confirm the first backup](#step-6-confirm-the-first-backup).
-7. [Restore and check a file](#step-7-restore-and-check-the-sample-file).
-8. [Apply changes when you edit a job](#step-8-apply-changes-when-you-edit-a-job).
 
-[Optional setup for exports, retention, and alerts](#add-an-export-retention-or-alerts)
+- [Restore a backup](#restore-a-backup)
+- [Update backup jobs](#update-backup-jobs)
+- [Optional setup for exports, retention, and alerts](#add-an-export-retention-or-alerts)
 
 Edit `services.json` when you add or change a job. The renderer creates the
 files that Compose and the image read.
@@ -81,8 +81,8 @@ umask 077 &&
 mkdir -p config credentials state restore repositories source-files
 ```
 
-If `~/app-backup` already exists, choose a new directory. For Steps 2 through 8,
-run commands from **`~/app-backup`, beside `docker-compose.yml`**, unless the step
+If `~/app-backup` already exists, choose a new directory. For the rest of this
+guide, run commands from **`~/app-backup`, beside `docker-compose.yml`**, unless the step
 names another computer. If you open a new terminal, run
 `cd "$HOME/app-backup"` first. Keep the `state` directory between container
 recreations.
@@ -354,6 +354,8 @@ docker compose logs --tail 50 backup
 Look for `files: verified backup` followed by a snapshot ID. On a fresh setup,
 the scheduler waits until today's scheduled time if it is still ahead.
 If that time has passed, the scheduler runs the backup when it starts.
+Once you see a verified snapshot, [try a restore](#restore-a-backup) to check
+that you can recover your files.
 
 <details>
 <summary>Run a backup now or initialize a repository manually</summary>
@@ -373,12 +375,15 @@ For a new repository without `initialize: true`, run
 
 </details>
 
-## Step 7. Restore and check the sample file
+## Restore a backup
 
-**7a.** List the job's verified snapshots. If you changed the repository or
-hostname in Step 3, use the new values here.
+Run these commands from the directory containing `docker-compose.yml`.
+Use your original repository, hostname, and job name. The commands below
+use the `files` example.
 
 Restic reads `RESTIC_PASSWORD` from `.env` through Compose.
+
+### 1. List verified snapshots
 
 ```sh
 docker compose run --rm --entrypoint restic backup \
@@ -386,7 +391,9 @@ docker compose run --rm --entrypoint restic backup \
   snapshots --host backup-host --tag backup-files-verified
 ```
 
-**7b.** Copy an ID from the snapshot list. Replace `SNAPSHOT_ID` in the
+### 2. Restore a snapshot
+
+Copy an ID from the snapshot list. Replace `SNAPSHOT_ID` in the
 command below with that ID.
 
 ```sh
@@ -395,18 +402,32 @@ docker compose run --rm --entrypoint restic backup \
   restore SNAPSHOT_ID --target /restore/first-check --verify
 ```
 
-**7c.** Check that the restored sample matches the original.
+### 3. Check the restored files
+
+If you backed up the sample from the setup guide, compare the two files:
 
 ```sh
 cmp source-files/sample.txt restore/first-check/sources/files/sample.txt \
   && printf 'Restored file matches\n'
 ```
 
-If you used a different source, inspect its files under `restore/first-check`
-instead. On a replacement host, recover the original Restic password and
-reauthorize the remote if needed before restoring.
+For other backups, inspect the files under `restore/first-check` before
+copying them back into place.
 
-## Step 8. Apply changes when you edit a job
+<details>
+<summary>Restore on a replacement host</summary>
+
+Create the [backup directory](#step-1-create-the-backup-directory) and set
+`RESTIC_PASSWORD` to the original repository password. For Google Drive,
+[restore access to the remote](#step-4-connect-google-drive). For a local
+repository, mount the original repository so Restic can read it. Run the
+renderer command from [Step 5](#step-5-generate-the-config-and-start-the-backup-service).
+Then use the restore commands above with the original repository, hostname,
+and job name. You can restore before starting the scheduler.
+
+</details>
+
+## Update backup jobs
 
 Edit `services.json` and regenerate both outputs. Recreate the container so
 it mounts the new `config/jobs.json`.
@@ -433,9 +454,10 @@ one at a time. The scheduler catches up after downtime.
 3. Leave `HEALTHCHECKS_APPLICATION_EXPORT_URL` blank if you are leaving
    alerts off. The example writes to a local repository, so it omits
    `rclone_config`.
-4. Run the renderer command in Step 8. For a new repository, run
+4. Run the renderer command under [Update backup jobs](#update-backup-jobs).
+   For a new repository, run
    `docker compose run --rm backup init application-export` once. Apply the
-   Compose command in Step 8 and check the logs after the backup runs.
+   Compose command in that section and check the logs after the backup runs.
 
 An export-only job can omit `paths`. If you also want raw files in the same
 snapshot, list their mounted container paths under `paths`. An exporter that
@@ -456,7 +478,7 @@ The export example keeps daily and weekly snapshots:
 Omit tiers you do not use. Their counts default to zero. The supported tiers
 are `daily`, `weekly`, `fortnightly`, `monthly`, and `yearly`. An empty
 object keeps everything and overrides a shared retention default. Apply
-the change using Step 8.
+the change using [Update backup jobs](#update-backup-jobs).
 
 </details>
 
