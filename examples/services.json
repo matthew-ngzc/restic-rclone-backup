@@ -3,7 +3,8 @@
   "timezone": "UTC",
   "repository_root": "rclone:backup-drive:Backups/backup-host",
   "defaults": {
-    "password_file": "/credentials/restic-password"
+    "password_file": "/credentials/restic-password",
+    "password_env": "RESTIC_PASSWORD"
   },
   "shared_mounts": [
     { "source": "./config/jobs.json", "target": "/config/jobs.json" },
@@ -16,6 +17,7 @@
     "files": {
       "schedule": "03:00",
       "rclone_config": "/credentials/rclone.conf",
+      "healthchecks_url_env": "HEALTHCHECKS_FILES_URL",
       "mounts": { "/sources/files": "./source-files" },
       "initialize": true
     }

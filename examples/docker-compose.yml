@@ -3,9 +3,12 @@ services:
     extends:
       file: ./mounts.yml
       service: backup-mounts
-    image: ghcr.io/matthew-ngzc/restic-rclone-backup:0.1.1
+    image: ${BACKUP_IMAGE:-ghcr.io/matthew-ngzc/restic-rclone-backup:0.1.1}
     user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"
     init: true
     restart: unless-stopped
+    env_file:
+      - path: ./.env
+        required: false
     environment:
       RCLONE_CONFIG: /credentials/rclone.conf

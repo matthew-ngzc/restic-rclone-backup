@@ -20,8 +20,8 @@ flowchart LR
 ## Step 1. Create the backup directory
 
 **1a.** On the Linux backup host, open a terminal in the directory where you
-want to download the example. Check that Git, Docker Compose, and Python are
-available. The renderer requires Python 3.9 or later.
+want to download the example. Check for Git, Docker Compose 2.24 or later,
+and Python 3.9 or later.
 
 ```sh
 git --version
@@ -29,8 +29,8 @@ docker compose version
 python3 --version
 ```
 
-If a command is missing or Python is too old, install or update that tool,
-then rerun the checks.
+If a command is missing or its version is too old, install or update that
+tool, then rerun the checks.
 
 <details>
 <summary>Install or update the tools</summary>
@@ -38,8 +38,8 @@ then rerun the checks.
 - **Git.** Install or update your distribution's `git` package.
   [Git installation guide](https://git-scm.com/install/linux)
 - **Docker Compose.** Install Docker Engine and the current Compose plugin
-  if `docker compose version` fails. Upgrade the plugin if you have only the
-  legacy `docker-compose` command or Compose rejects the example file.
+  if `docker compose version` fails. Upgrade the plugin if it is below 2.24
+  or you have only the legacy `docker-compose` command.
   [Docker Engine install guide](https://docs.docker.com/engine/install/) ·
   [Install or update the Compose plugin](https://docs.docker.com/compose/install/linux/)
 - **Python.** Install a supported Python 3 release from your distribution.
@@ -99,6 +99,10 @@ The container needs read access to the source and write access to
 
 ## Step 2. Save the Restic password
 
+Follow these steps for file credentials, including with the pinned 0.1.1
+image. To use one `.env` for the password and optional alerts, see the
+section below.
+
 **2a.** Create an empty password file and restrict access to its owner.
 
 ```sh
@@ -137,6 +141,39 @@ generated files so you can share the configuration without sharing the
 password. A private repository does not keep a password out of copies or Git
 history. Mode 600 gives read and write access to the file's owner, so the
 container UID must match that owner or otherwise have access.
+
+</details>
+
+<details>
+<summary>Use one .env for the password and optional alerts</summary>
+
+The example pins 0.1.1 for file credentials. Use an image that supports
+`password_env` and `healthchecks_url_env` for this option. To try the source
+version, build it from the cloned source repository:
+
+```sh
+docker build -t restic-rclone-backup:local .
+```
+
+Back in the backup directory beside `docker-compose.yml`, prepare `.env`:
+
+```sh
+if [ ! -f .env ]; then cp .env.example .env; fi
+chmod 600 .env
+nano .env
+```
+
+Set `BACKUP_IMAGE=restic-rclone-backup:local` if you built the image
+above. Set `RESTIC_PASSWORD` to your password and add `HEALTHCHECKS_FILES_URL`
+only if you have a check. Use single quotes for literal values with Compose.
+For example, the [environment template](examples/.env.example) lists all
+variables. A blank password uses the configured password file. A blank
+Healthchecks URL leaves alerts off unless a URL file is configured.
+
+The job config contains the variable names. The container environment holds
+their values. Keep `.env` private and out of Git. Docker can show environment
+values in inspection or resolved config output, so use file credentials if
+you need the secrets outside of that output. [Docker Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
 
 </details>
 
@@ -360,6 +397,9 @@ For a new repository without `initialize: true`, run
 **7a.** List the job's verified snapshots. If you changed the repository or
 hostname in Step 3, use the new values here.
 
+If you set `RESTIC_PASSWORD` in `.env` at Step 2, remove the
+`--password-file` line from both commands. Restic reads that variable directly.
+
 ```sh
 docker compose run --rm --entrypoint restic backup \
   --repo 'rclone:backup-drive:Backups/backup-host/files' \
@@ -412,8 +452,9 @@ one at a time. The scheduler catches up after downtime.
    application-consistent export and write at least one file under the
    directory named by `BACKUP_EXPORT_DIR`. Run `chmod +x export-app` to make
    it executable.
-3. Remove `healthchecks_url_file` if you are leaving alerts off. The example
-   writes to a local repository, so it omits `rclone_config`.
+3. Leave `HEALTHCHECKS_APPLICATION_EXPORT_URL` blank if you are leaving
+   alerts off. The example writes to a local repository, so it omits
+   `rclone_config`.
 4. Run the renderer command in Step 8. For a new repository, run
    `docker compose run --rm backup init application-export` once. Apply the
    Compose command in Step 8 and check the logs after the backup runs.
@@ -448,8 +489,17 @@ the change using Step 8.
    for the job. Match its schedule and timezone. Allow grace time for both
    the backup and any jobs ahead of it.
 2. Choose a notification channel. Copy the base HTTPS ping URL from the
-   check, without appending `/start` or `/fail`. Create the private file
-   below, then paste the URL on one line.
+   check, without appending `/start` or `/fail`.
+3. For environment credentials, put the URL in `HEALTHCHECKS_FILES_URL` in
+   `.env` for the `files` job. The example already sets
+   `healthchecks_url_env` to that variable name. Recreate the backup container
+   to read the updated environment:
+
+   ```sh
+   docker compose up -d --force-recreate backup
+   ```
+
+   For file credentials, create a private file and paste the URL on one line:
 
    ```sh
    touch credentials/application-healthchecks-url
@@ -457,15 +507,15 @@ the change using Step 8.
    nano credentials/application-healthchecks-url
    ```
 
-3. Set `"healthchecks_url_file": "/credentials/application-healthchecks-url"`
+   Set `"healthchecks_url_file": "/credentials/application-healthchecks-url"`
    on that job. Apply the change using Step 8.
 4. After the backup finishes, confirm that the check shows a successful ping.
 
 The base HTTPS ping URL is the only credential the runner needs. It already
 contains the check's identifier or ping key. No management API key is needed.
 Treat the URL as a secret because anyone with it can report success or failure.
-Image 0.1.1 reads it from a one-line file so it stays out of the job config.
-Use one check per monitored job. Omit `healthchecks_url_file` on jobs without
-alerts. [Healthchecks.io ping API](https://healthchecks.io/docs/http_api/)
+Use one check per monitored job. To leave alerts off, use a blank or unset
+URL variable and omit `healthchecks_url_file`.
+[Healthchecks.io ping API](https://healthchecks.io/docs/http_api/)
 
 </details>
