@@ -108,6 +108,11 @@ The container needs read access to the source and write access to
 
 ## Step 2. Set the Restic password in .env
 
+> [!IMPORTANT]
+> **Save the repository password somewhere you can reach if this host is lost.**
+> Use a password manager or another secure place separate from the backup host.
+> You cannot restore the backups without a working password for the repository.
+
 **2a.** Copy the [environment template](examples/.env.example) to `.env` and
 set its permissions to mode 600. If you already have the file, keep it.
 
@@ -122,8 +127,8 @@ chmod 600 .env
 nano .env
 ```
 
-Set `RESTIC_PASSWORD` to the password for your repository. For a new
-repository, create and save the password in your password manager first.
+Set `RESTIC_PASSWORD` to the password you saved. For an existing repository,
+use its existing password.
 Leave the Healthchecks URL lines blank if you do not use alerts.
 
 ```dotenv
@@ -467,6 +472,10 @@ fetches data from an API may need no source mounts.
 
 <details>
 <summary>Keep all snapshots or set a retention policy</summary>
+
+> [!CAUTION]
+> Retention can permanently delete existing snapshots after the next verified
+> backup. Check which restore points you need before you enable or shorten it.
 
 The `files` example omits `retention` and keeps every verified snapshot.
 The export example keeps daily and weekly snapshots:
