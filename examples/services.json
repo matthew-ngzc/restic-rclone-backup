@@ -14,7 +14,7 @@
       "schedule": "03:00",
       "rclone_config": "/credentials/rclone.conf",
       "healthchecks_url_env": "HEALTHCHECKS_URL",
-      "mounts": { "/sources/files": "./source-files" },
+      "mounts": { "/sources/files": "/srv/documents" },
       "initialize": true
     }
   }

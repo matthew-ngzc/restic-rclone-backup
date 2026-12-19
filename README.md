@@ -80,7 +80,7 @@ mkdir -m 700 "$HOME/app-backup" &&
 cp -R restic-rclone-backup/examples/. "$HOME/app-backup/" &&
 cd "$HOME/app-backup" &&
 umask 077 &&
-mkdir -p config credentials state restore repositories source-files
+mkdir -p config credentials state restore repositories
 ```
 
 If `~/app-backup` already exists, choose a new directory. For the rest of this
@@ -202,14 +202,8 @@ only credential needed. A blank or unset URL leaves alerts off.
 
 ## Step 3. Set up the file job in services.json
 
-**3a.** Create a test file called `sample.txt`. You can back up and restore
-this file to check the setup before using your own data. If you already have
-a folder you want to back up, skip this command and point the job at that
-folder in 3b.
-
-```sh
-printf 'My first backup\n' > source-files/sample.txt
-```
+**3a.** Choose an existing folder on the backup host that you want to
+back up. The container user needs permission to read it.
 
 **3b.** Open `services.json` in your backup directory.
 
@@ -236,7 +230,7 @@ The [example file](examples/services.json) contains one job named `files`.
       "schedule": "03:00",
       "rclone_config": "/credentials/rclone.conf",
       "healthchecks_url_env": "HEALTHCHECKS_URL",
-      "mounts": { "/sources/files": "./source-files" },
+      "mounts": { "/sources/files": "/srv/documents" },
       "initialize": true
     }
   }
@@ -246,10 +240,9 @@ The [example file](examples/services.json) contains one job named `files`.
 Change the settings that apply to you:
 
 - **Backup source.** In `mounts`, the left side is the path inside the
-  container and the right side is the path on your host. Keep
-  `"/sources/files": "./source-files"` for the test file. To back up an
-  existing folder, change the right side, for example
-  `"/sources/files": "/srv/documents"`. The job receives read-only access.
+  container and the right side is the path on your host. Replace the example
+  `/srv/documents` with the folder you chose, such as
+  `"/sources/files": "/mnt/data/photos"`. The job receives read-only access.
 - **Time and timezone.** Set `timezone` to your timezone, such as
   `"Europe/Berlin"`. Set `schedule` to the local time you want, such as
   `"22:30"` for 10:30 p.m.
@@ -282,7 +275,7 @@ trailing comma after the last entry.
 | Common job settings | Under `defaults` | `"retention": {"daily": 7}` |
 | Destination prefix | Top-level `repository_root` | `rclone:backup-drive:Backups/backup-host` |
 | Destination override | On one job, as `repository` | `/repositories/files` for a local repository |
-| Read-only sources | Under a job's `mounts` | `"/sources/files": "./source-files"` |
+| Read-only sources | Under a job's `mounts` | `"/sources/files": "/srv/documents"` |
 
 The renderer appends the job name to `repository_root` unless the job sets
 `repository` itself. With the example values, the full destination is
@@ -533,13 +526,35 @@ For a new repository without `initialize: true`, run
 
 ## Restore a backup
 
-Run these commands from the directory containing `docker-compose.yml`.
-Use your original repository, hostname, and job name. The commands below
-use the `files` example.
+These are standard Restic backups. You can restore from any machine that
+has Restic, access to the repository, and its password. The backup image,
+Compose files, and scheduler are optional. [Restic restore guide](https://restic.readthedocs.io/en/stable/050_restore.html)
 
-Restic reads `RESTIC_PASSWORD` from `.env` through Compose.
+### Restore with Restic directly
 
-### 1. List verified snapshots
+Replace the example URL in both commands with your repository's path or URL.
+For an `rclone:` repository, install rclone on the restore machine and
+configure an authorized remote. Use its name in the repository URL. For a
+local repository, use its filesystem path.
+
+```sh
+restic --repo 'rclone:backup-drive:Backups/backup-host/files' snapshots
+```
+
+Restic prompts for the repository password. Choose a snapshot ID from the
+list, then restore it to a new directory. Replace `SNAPSHOT_ID` with that ID.
+
+```sh
+restic --repo 'rclone:backup-drive:Backups/backup-host/files' \
+  restore SNAPSHOT_ID --target ./restored-backup --verify
+```
+
+Inspect the restored files before copying them back into place.
+
+<details>
+<summary>Run Restic through the backup image instead</summary>
+
+From your existing backup directory beside `docker-compose.yml`, run:
 
 ```sh
 docker compose run --rm --entrypoint restic backup \
@@ -547,10 +562,8 @@ docker compose run --rm --entrypoint restic backup \
   snapshots --host backup-host --tag backup-files-verified
 ```
 
-### 2. Restore a snapshot
-
-Copy an ID from the snapshot list. Replace `SNAPSHOT_ID` in the
-command below with that ID.
+Replace the repository, hostname, and tag with your own values. The
+snapshot tag is `backup-<job-name>-verified`. Pick a snapshot ID and restore:
 
 ```sh
 docker compose run --rm --entrypoint restic backup \
@@ -558,28 +571,8 @@ docker compose run --rm --entrypoint restic backup \
   restore SNAPSHOT_ID --target /restore/first-check --verify
 ```
 
-### 3. Check the restored files
-
-If you backed up the sample from the setup guide, compare the two files:
-
-```sh
-cmp source-files/sample.txt restore/first-check/sources/files/sample.txt \
-  && printf 'Restored file matches\n'
-```
-
-For other backups, inspect the files under `restore/first-check` before
-copying them back into place.
-
-<details>
-<summary>Restore on a replacement host</summary>
-
-Create the [backup directory](#step-1-create-the-backup-directory) and set
-`RESTIC_PASSWORD` to the original repository password. For Google Drive,
-[restore access to the remote](#step-4-connect-google-drive). For a local
-repository, mount the original repository so Restic can read it. Run the
-renderer command from [Step 5](#step-5-generate-the-config-and-start-the-backup-service).
-Then use the restore commands above with the original repository, hostname,
-and job name. You can restore before starting the scheduler.
+Compose supplies the example job's password from `.env`. Find the restored
+files in `restore/first-check` on the host.
 
 </details>
 
