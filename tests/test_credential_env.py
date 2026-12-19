@@ -3,7 +3,6 @@ import os
 import subprocess
 import tempfile
 import unittest
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import call, patch
 
@@ -28,8 +27,8 @@ class CredentialEnvTests(unittest.TestCase):
             jobs, zone = load_config(path)
         return jobs["test"], zone
 
-    def test_env_password_takes_precedence_without_appearing_in_arguments(self):
-        job, _ = self.load_job(password_env="BACKUP_PASSWORD", password_file="/password",
+    def test_named_password_is_passed_in_environment_instead_of_arguments(self):
+        job, _ = self.load_job(password_env="BACKUP_PASSWORD",
                                healthchecks_url_env="BACKUP_PING_URL")
         with patch.dict(os.environ, {"BACKUP_PASSWORD": " example password ",
                                      "RESTIC_PASSWORD": "other password",
@@ -44,28 +43,17 @@ class CredentialEnvTests(unittest.TestCase):
         self.assertNotIn("BACKUP_PASSWORD", kwargs["env"])
         self.assertNotIn("BACKUP_PING_URL", kwargs["env"])
 
-    def test_unset_or_blank_password_uses_file(self):
-        job, _ = self.load_job(password_env="BACKUP_PASSWORD", password_file="/password")
+    def test_unset_or_blank_required_password_fails_before_running_restic(self):
+        job, _ = self.load_job()
+        self.assertEqual(job.password_env, "RESTIC_PASSWORD")
         for value in (None, "", "  "):
             with self.subTest(value=value):
-                env = {"RESTIC_PASSWORD": "unrelated password"}
-                if value is not None:
-                    env["BACKUP_PASSWORD"] = value
+                env = {} if value is None else {"RESTIC_PASSWORD": value}
                 with patch.dict(os.environ, env, clear=True):
                     with patch("runner.subprocess.run") as run:
-                        run.return_value.returncode = 0
-                        restic(job, "snapshots")
-                self.assertIn("--password-file", run.call_args.args[0])
-                self.assertIn("/password", run.call_args.args[0])
-                self.assertNotIn("RESTIC_PASSWORD", run.call_args.kwargs["env"])
-
-    def test_missing_password_fails_before_running_restic(self):
-        job, _ = self.load_job(password_env="BACKUP_PASSWORD")
-        with patch.dict(os.environ, {}, clear=True):
-            with patch("runner.subprocess.run") as run:
-                with self.assertRaisesRegex(ValueError, "set BACKUP_PASSWORD"):
-                    restic(job, "snapshots")
-        run.assert_not_called()
+                        with self.assertRaisesRegex(ValueError, "set RESTIC_PASSWORD"):
+                            restic(job, "snapshots")
+                    run.assert_not_called()
 
     def test_export_command_does_not_inherit_configured_credential_values(self):
         job, _ = self.load_job(
@@ -87,16 +75,16 @@ class CredentialEnvTests(unittest.TestCase):
                 with patch("runner.subprocess.run", side_effect=export):
                     collect(job, Path(directory))
 
-    def test_password_source_is_required_and_names_are_validated(self):
-        with self.assertRaisesRegex(ValueError, "provide password_file or password_env"):
-            self.load_job()
+    def test_job_credential_names_are_validated(self):
         with self.assertRaisesRegex(ValueError, "password_env must be an environment variable name"):
             self.load_job(password_env="${INVALID}")
         with self.assertRaisesRegex(ValueError, "healthchecks_url_env must be an environment variable name"):
-            self.load_job(password_file="/password", healthchecks_url_env="INVALID URL")
+            self.load_job(healthchecks_url_env="INVALID URL")
+        with self.assertRaisesRegex(ValueError, "unknown job settings: password_file"):
+            self.load_job(password_file="/password")
 
     def test_blank_ping_is_optional_and_configured_value_sends_pings(self):
-        job, zone = self.load_job(password_file="/password", healthchecks_url_env="BACKUP_PING_URL")
+        job, zone = self.load_job(healthchecks_url_env="BACKUP_PING_URL")
         with tempfile.TemporaryDirectory() as directory:
             with patch("runner.STATE", Path(directory)), patch("runner.backup") as backup:
                 with patch("healthchecks.urlopen") as urlopen:
@@ -113,16 +101,7 @@ class CredentialEnvTests(unittest.TestCase):
                         call("https://hc.example/env/start", timeout=5),
                         call("https://hc.example/env", timeout=5),
                     ])
-                    urlopen.reset_mock()
-                    fallback = Path(directory) / "ping-url"
-                    fallback.write_text("https://hc.example/file\n")
-                    with patch.dict(os.environ, {"BACKUP_PING_URL": ""}, clear=True):
-                        run_job(replace(job, healthchecks_url_file=str(fallback)), zone)
-                    self.assertEqual(urlopen.call_args_list, [
-                        call("https://hc.example/file/start", timeout=5),
-                        call("https://hc.example/file", timeout=5),
-                    ])
-                self.assertEqual(backup.call_count, 5)
+                self.assertEqual(backup.call_count, 4)
 
 
 if __name__ == "__main__":

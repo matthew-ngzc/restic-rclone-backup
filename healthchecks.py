@@ -1,7 +1,6 @@
 import logging
 from contextlib import contextmanager
 from http.client import HTTPException
-from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
@@ -9,12 +8,10 @@ from urllib.request import urlopen
 logger = logging.getLogger(__name__)
 
 
-def read_ping_url(job_name, url_file, *, url=None):
-    if url is None and url_file is None:
+def normalize_ping_url(job_name, url):
+    if url is None or not url.strip():
         return None
     try:
-        if url is None:
-            url = Path(url_file).read_text()
         url = url.strip().rstrip("/")
         parts = urlsplit(url)
         if (
@@ -27,8 +24,8 @@ def read_ping_url(job_name, url_file, *, url=None):
         ):
             raise ValueError
         return url
-    except (OSError, ValueError):
-        logger.warning("%s: could not read a valid HTTPS Healthchecks ping URL", job_name)
+    except ValueError:
+        logger.warning("%s: invalid HTTPS Healthchecks ping URL", job_name)
         return None
 
 
@@ -45,8 +42,8 @@ def ping(job_name, url, event):
 
 
 @contextmanager
-def monitor(job_name, url_file, *, url=None):
-    url = read_ping_url(job_name, url_file, url=url)
+def monitor(job_name, url):
+    url = normalize_ping_url(job_name, url)
     ping(job_name, url, "start")
     try:
         yield

@@ -1,7 +1,7 @@
 # Restic and rclone backup image
 
 Schedule a folder backup to Google Drive and restore a file to check it. The example uses the public
-`ghcr.io/matthew-ngzc/restic-rclone-backup:0.1.1` image on Linux `amd64` or
+`ghcr.io/matthew-ngzc/restic-rclone-backup:latest` image on Linux `amd64` or
 `arm64`.
 
 Edit `services.json` when you add or change a job. The renderer creates the
@@ -20,8 +20,8 @@ flowchart LR
 ## Step 1. Create the backup directory
 
 **1a.** On the Linux backup host, open a terminal in the directory where you
-want to download the example. Check for Git, Docker Compose 2.24 or later,
-and Python 3.9 or later.
+want to download the example. Check for Git, Docker Compose, and Python 3.9
+or later.
 
 ```sh
 git --version
@@ -38,8 +38,8 @@ tool, then rerun the checks.
 - **Git.** Install or update your distribution's `git` package.
   [Git installation guide](https://git-scm.com/install/linux)
 - **Docker Compose.** Install Docker Engine and the current Compose plugin
-  if `docker compose version` fails. Upgrade the plugin if it is below 2.24
-  or you have only the legacy `docker-compose` command.
+  if `docker compose version` fails or you only have the legacy
+  `docker-compose` command.
   [Docker Engine install guide](https://docs.docker.com/engine/install/) ·
   [Install or update the Compose plugin](https://docs.docker.com/compose/install/linux/)
 - **Python.** Install a supported Python 3 release from your distribution.
@@ -78,12 +78,8 @@ recreations.
 <summary>Docker permissions and which files to edit</summary>
 
 The container defaults to UID and GID 1000. Run `id -u` and `id -g` to see
-your own IDs. If they differ, create the `.env` file beside `docker-compose.yml`
-as the user who owns the backup files:
-
-```sh
-printf 'BACKUP_UID=%s\nBACKUP_GID=%s\n' "$(id -u)" "$(id -g)" > .env
-```
+your own IDs. If they differ, add `BACKUP_UID` and `BACKUP_GID` to the
+`.env` file in Step 2. Use the IDs of the user who owns the backup files.
 
 The container needs read access to the source and write access to
 `credentials/`, `state/`, `restore/`, and any local repository.
@@ -97,83 +93,52 @@ The container needs read access to the source and write access to
 
 </details>
 
-## Step 2. Save the Restic password
+## Step 2. Set the Restic password in .env
 
-Follow these steps for file credentials, including with the pinned 0.1.1
-image. To use one `.env` for the password and optional alerts, see the
-section below.
-
-**2a.** Create an empty password file and restrict access to its owner.
-
-```sh
-touch credentials/restic-password
-chmod 600 credentials/restic-password
-```
-
-**2b.** Open the file in Nano or your usual editor. Paste the Restic password
-on one line.
-
-```sh
-nano credentials/restic-password
-```
-
-In Nano, press **Ctrl+O**, **Enter**, then **Ctrl+X** to save and exit.
-Use your password manager to create and save a password for a new repository.
-For an existing repository, use its original Restic password.
-
-**2c.** Check the permissions without displaying the password.
-
-```sh
-ls -l credentials/restic-password
-```
-
-The line should start with `-rw-------`. Keep the password available
-separately from the backup so you can restore on a replacement host.
-
-<details>
-<summary>Why the password is in a separate file</summary>
-
-Image 0.1.1 reads the password from `password_file`. Set that field to the
-container path, such as `/credentials/restic-password`. The image has no
-inline password field. A secret manager can also supply the file. Keep the
-password out of `services.json` and the
-generated files so you can share the configuration without sharing the
-password. A private repository does not keep a password out of copies or Git
-history. Mode 600 gives read and write access to the file's owner, so the
-container UID must match that owner or otherwise have access.
-
-</details>
-
-<details>
-<summary>Use one .env for the password and optional alerts</summary>
-
-The example pins 0.1.1 for file credentials. Use an image that supports
-`password_env` and `healthchecks_url_env` for this option. To try the source
-version, build it from the cloned source repository:
-
-```sh
-docker build -t restic-rclone-backup:local .
-```
-
-Back in the backup directory beside `docker-compose.yml`, prepare `.env`:
+**2a.** Copy the [environment template](examples/.env.example) to `.env` and
+set its permissions to mode 600. If you already have the file, keep it.
 
 ```sh
 if [ ! -f .env ]; then cp .env.example .env; fi
 chmod 600 .env
+```
+
+**2b.** Open `.env` in Nano or your usual editor.
+
+```sh
 nano .env
 ```
 
-Set `BACKUP_IMAGE=restic-rclone-backup:local` if you built the image
-above. Set `RESTIC_PASSWORD` to your password and add `HEALTHCHECKS_FILES_URL`
-only if you have a check. Use single quotes for literal values with Compose.
-For example, the [environment template](examples/.env.example) lists all
-variables. A blank password uses the configured password file. A blank
-Healthchecks URL leaves alerts off unless a URL file is configured.
+Set `RESTIC_PASSWORD` to the password for your repository. For a new
+repository, create and save the password in your password manager first.
+Leave the Healthchecks URL lines blank if you do not use alerts.
 
-The job config contains the variable names. The container environment holds
-their values. Keep `.env` private and out of Git. Docker can show environment
-values in inspection or resolved config output, so use file credentials if
-you need the secrets outside of that output. [Docker Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
+```dotenv
+RESTIC_PASSWORD='your-restic-password'
+HEALTHCHECKS_FILES_URL=
+```
+
+In Nano, press **Ctrl+O**, **Enter**, then **Ctrl+X** to save and exit.
+
+**2c.** Confirm the permissions without printing the password.
+
+```sh
+ls -l .env
+```
+
+The line should start with `-rw-------`.
+
+<details>
+<summary>Using .env with Compose</summary>
+
+Compose passes the values from `.env` to the backup container. Keep the
+file out of Git and avoid sharing Docker inspection or resolved config
+output, which can show the values. Use single quotes for literal values.
+
+Jobs read `RESTIC_PASSWORD` by default. To give one job a different
+password, set `password_env` on that job to another variable name and add
+that variable to `.env`. When you restore that job directly with Restic,
+provide its password as `RESTIC_PASSWORD`.
 
 </details>
 
@@ -221,7 +186,7 @@ trailing comma after the last entry.
 | Setting | Where it goes | Example |
 | --- | --- | --- |
 | Hostname and timezone | Top level | `"hostname": "backup-host"`, `"timezone": "UTC"` |
-| Common job settings | Under `defaults` | One `password_file` path shared by multiple jobs |
+| Common job settings | Under `defaults` | `"retention": {"daily": 7}` |
 | Destination prefix | Top-level `repository_root` | `rclone:backup-drive:Backups/backup-host` |
 | Destination override | On one job, as `repository` | `/repositories/files` for a local repository |
 | Read-only sources | Under a job's `mounts` | `"/sources/files": "./source-files"` |
@@ -397,13 +362,11 @@ For a new repository without `initialize: true`, run
 **7a.** List the job's verified snapshots. If you changed the repository or
 hostname in Step 3, use the new values here.
 
-If you set `RESTIC_PASSWORD` in `.env` at Step 2, remove the
-`--password-file` line from both commands. Restic reads that variable directly.
+Restic reads `RESTIC_PASSWORD` from `.env` through Compose.
 
 ```sh
 docker compose run --rm --entrypoint restic backup \
   --repo 'rclone:backup-drive:Backups/backup-host/files' \
-  --password-file /credentials/restic-password \
   snapshots --host backup-host --tag backup-files-verified
 ```
 
@@ -413,7 +376,6 @@ command below with that ID.
 ```sh
 docker compose run --rm --entrypoint restic backup \
   --repo 'rclone:backup-drive:Backups/backup-host/files' \
-  --password-file /credentials/restic-password \
   restore SNAPSHOT_ID --target /restore/first-check --verify
 ```
 
@@ -490,32 +452,18 @@ the change using Step 8.
    the backup and any jobs ahead of it.
 2. Choose a notification channel. Copy the base HTTPS ping URL from the
    check, without appending `/start` or `/fail`.
-3. For environment credentials, put the URL in `HEALTHCHECKS_FILES_URL` in
-   `.env` for the `files` job. The example already sets
-   `healthchecks_url_env` to that variable name. Recreate the backup container
-   to read the updated environment:
+3. Put the URL in `HEALTHCHECKS_FILES_URL` in `.env` for the `files` job.
+   The example already points `healthchecks_url_env` to that variable.
+   Recreate the container after changing `.env`:
 
    ```sh
    docker compose up -d --force-recreate backup
    ```
 
-   For file credentials, create a private file and paste the URL on one line:
-
-   ```sh
-   touch credentials/application-healthchecks-url
-   chmod 600 credentials/application-healthchecks-url
-   nano credentials/application-healthchecks-url
-   ```
-
-   Set `"healthchecks_url_file": "/credentials/application-healthchecks-url"`
-   on that job. Apply the change using Step 8.
 4. After the backup finishes, confirm that the check shows a successful ping.
 
-The base HTTPS ping URL is the only credential the runner needs. It already
-contains the check's identifier or ping key. No management API key is needed.
-Treat the URL as a secret because anyone with it can report success or failure.
-Use one check per monitored job. To leave alerts off, use a blank or unset
-URL variable and omit `healthchecks_url_file`.
+Use one check and variable per monitored job. The base HTTPS ping URL is the
+only credential needed. A blank or unset URL leaves alerts off.
 [Healthchecks.io ping API](https://healthchecks.io/docs/http_api/)
 
 </details>

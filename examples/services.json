@@ -2,10 +2,6 @@
   "hostname": "backup-host",
   "timezone": "UTC",
   "repository_root": "rclone:backup-drive:Backups/backup-host",
-  "defaults": {
-    "password_file": "/credentials/restic-password",
-    "password_env": "RESTIC_PASSWORD"
-  },
   "shared_mounts": [
     { "source": "./config/jobs.json", "target": "/config/jobs.json" },
     { "source": "./credentials", "target": "/credentials", "writable": true },

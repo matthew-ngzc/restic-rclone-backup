@@ -9,8 +9,8 @@ from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 JOB_FIELDS = {
-    'schedule', 'repository', 'password_file', 'password_env', 'rclone_config',
-    'paths', 'export_command', 'retention', 'initialize', 'healthchecks_url_file',
+    'schedule', 'repository', 'password_env', 'rclone_config',
+    'paths', 'export_command', 'retention', 'initialize',
     'healthchecks_url_env',
 }
 
