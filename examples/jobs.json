@@ -1,0 +1,22 @@
+{
+  "hostname": "backup-host",
+  "timezone": "UTC",
+  "jobs": {
+    "files": {
+      "schedule": "03:00",
+      "repository": "rclone:backup-drive:Backups/backup-host/files",
+      "rclone_config": "/credentials/rclone.conf",
+      "password_file": "/credentials/restic-password",
+      "paths": ["/sources/files"],
+      "initialize": true
+    },
+    "application-export": {
+      "schedule": "04:00",
+      "repository": "/repositories/application-export",
+      "password_file": "/credentials/restic-password",
+      "export_command": ["/collectors/export-app"],
+      "retention": { "daily": 7, "weekly": 4 },
+      "healthchecks_url_file": "/credentials/application-healthchecks-url"
+    }
+  }
+}
