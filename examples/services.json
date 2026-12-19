@@ -13,7 +13,7 @@
     "files": {
       "schedule": "03:00",
       "rclone_config": "/credentials/rclone.conf",
-      "healthchecks_url_env": "HEALTHCHECKS_FILES_URL",
+      "healthchecks_url_env": "HEALTHCHECKS_URL",
       "mounts": { "/sources/files": "./source-files" },
       "initialize": true
     }

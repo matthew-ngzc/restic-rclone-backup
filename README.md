@@ -9,7 +9,7 @@ Schedule a folder backup to Google Drive and restore a file to check it. The exa
 1. [Install the tools and create the backup directory](#step-1-create-the-backup-directory).
 2. [Set the Restic password in `.env`](#step-2-set-the-restic-password-in-env).
 3. [Set up the backup job](#step-3-set-up-the-file-job-in-servicesjson).
-4. [Connect Google Drive or choose local storage](#step-4-provide-storage-credentials).
+4. [Connect Google Drive or choose local storage](#step-4-connect-google-drive).
 5. [Generate the config and start Compose](#step-5-generate-the-config-and-start-the-backup-service).
 6. [Confirm the first backup](#step-6-confirm-the-first-backup).
 7. [Restore and check a file](#step-7-restore-and-check-the-sample-file).
@@ -128,7 +128,7 @@ Leave the Healthchecks URL lines blank if you do not use alerts.
 
 ```dotenv
 RESTIC_PASSWORD='your-restic-password'
-HEALTHCHECKS_FILES_URL=
+HEALTHCHECKS_URL=
 ```
 
 In Nano, press **Ctrl+O**, **Enter**, then **Ctrl+X** to save and exit.
@@ -214,23 +214,52 @@ and use that repository's password. Keep a separate destination per job.
 
 </details>
 
-## Step 4. Provide storage credentials
+## Step 4. Connect Google Drive
 
-**Already have an authorized rclone config?** Copy it to
-`credentials/rclone.conf` and continue to Step 5. Run `rclone config file`
-on the computer where the remote is configured to find the file. Transfer it
-privately to the backup host. On the backup host, replace the source path below
-with the location of that copy.
+**4a.** [Create a Google OAuth client for rclone](https://rclone.org/drive/#making-your-own-client-id).
+On a computer with a browser, [install rclone](https://rclone.org/install/) if
+needed.
+
+**4b.** Start rclone's setup on that computer.
+
+```sh
+umask 077
+rclone --config "$HOME/backup-rclone.conf" config
+```
+
+1. Enter `n` for **New remote** and name it `backup-drive`.
+2. Enter `drive` for Google Drive. Provide the OAuth client ID and secret,
+   then follow the browser prompts to authorize access.
+3. Confirm the new remote and enter `q` to quit. [Google Drive configuration guide](https://rclone.org/drive/)
+
+**4c.** Install the config on the backup host. If you authorized rclone on
+another computer, transfer the file privately to the backup host first.
+From `~/app-backup`, run this command. Adjust the source path if you
+transferred the file to a different location.
+
+```sh
+install -m 600 "$HOME/backup-rclone.conf" credentials/rclone.conf
+```
+
+Keep `credentials/` writable so rclone can refresh its tokens.
+
+<details>
+<summary>Reuse an authorized rclone config</summary>
+
+Run `rclone config file` on the computer with the existing remote to find
+its config. Copy it privately to the backup host. From `~/app-backup`, replace
+the source path below with that file's location:
 
 ```sh
 install -m 600 /path/to/existing/rclone.conf credentials/rclone.conf
 ```
 
-Keep an existing `credentials/rclone.conf` if it already has the remote you
-need. The remote name must match the second part of `repository_root`.
-For the example, `rclone:backup-drive:Backups/backup-host` uses `backup-drive`.
-Change that name in `services.json` if your existing remote has a different
-name. A usable config with an authorized remote skips the setup menu.
+If `credentials/rclone.conf` already contains the remote you need, skip the
+copy. The example's `repository_root` uses the remote name `backup-drive`.
+If your remote uses a different name, update `repository_root` in
+`services.json`. Continue to Step 5.
+
+</details>
 
 <details>
 <summary>Write rclone.conf from Google Drive credentials you already have</summary>
@@ -268,32 +297,6 @@ With complete credentials, continue to Step 5. The image reads this file
 directly. [rclone's noninteractive setup command](https://rclone.org/commands/rclone_config_create/)
 also accepts options, but it still needs valid authorization. Use the file
 to keep tokens out of command arguments and shell history.
-
-</details>
-
-<details>
-<summary>Create a Google Drive remote for the first time</summary>
-
-1. [Create a Google OAuth client for rclone](https://rclone.org/drive/#making-your-own-client-id).
-   On a computer with a browser, [install rclone](https://rclone.org/install/)
-   if needed. Run these commands there:
-
-   ```sh
-   umask 077
-   rclone --config "$HOME/backup-rclone.conf" config
-   ```
-
-2. Enter `n` for **New remote**. Use the name `backup-drive` and enter
-   `drive` for Google Drive when asked for the storage type. Enter your
-   OAuth client ID and secret, then complete authorization in the browser.
-   Confirm the new remote and enter `q` to quit.
-   [Google Drive configuration guide](https://rclone.org/drive/)
-3. Transfer `backup-rclone.conf` privately to the backup host and install
-   it as `credentials/rclone.conf` using the command above.
-
-Google authorization is needed the first time you create that remote or if
-Google revokes its access. Keep the credentials directory writable so rclone
-can refresh its tokens.
 
 </details>
 
@@ -465,7 +468,7 @@ the change using Step 8.
    the backup and any jobs ahead of it.
 2. Choose a notification channel. Copy the base HTTPS ping URL from the
    check, without appending `/start` or `/fail`.
-3. Put the URL in `HEALTHCHECKS_FILES_URL` in `.env` for the `files` job.
+3. Put the URL in `HEALTHCHECKS_URL` in `.env` for the `files` job.
    The example already points `healthchecks_url_env` to that variable.
    Recreate the container after changing `.env`:
 
