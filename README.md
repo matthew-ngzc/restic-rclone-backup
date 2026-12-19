@@ -34,7 +34,6 @@ The image runs as UID and GID 1000. Give that account access to the sources, cre
       "rclone_config": "/credentials/rclone.conf",
       "password_file": "/credentials/restic-password",
       "paths": ["/sources/app"],
-      "retention": {"daily": 7, "weekly": 4},
       "initialize": true
     }
   }
@@ -49,15 +48,16 @@ Use `docker compose run --rm backup check-config` to validate job settings, then
 
 ## Retention
 
-Set retention per job. The defaults are seven daily dates, four older weeks,
-and zero fortnightly, monthly, or yearly snapshots. For a document archive
-with a longer recovery window, use a policy such as this one.
+Retention is optional per job. Leave out `retention` to keep every snapshot.
+Each count defaults to zero. Setting a positive count turns on expiration
+according to the tiers you choose. The next successful backup applies the
+policy to the job's existing snapshots. For a document archive with a
+longer recovery window, use a policy such as this one.
 
 ```json
 "retention": {
   "daily": 7,
   "weekly": 4,
-  "fortnightly": 0,
   "monthly": 6,
   "yearly": 2
 }
@@ -71,8 +71,10 @@ no recovery point, so it can take time to fill every tier.
 
 Weeks start on Monday. Fortnights are fixed 14-day periods starting from
 Monday, January 5, 1970. Months and years follow the calendar. The job's
-timezone defines date boundaries. Set a tier to zero to skip it. Daily
-retention must be at least one.
+timezone defines date boundaries. Omit a tier or set it to zero to skip it.
+For example, `"retention": {"monthly": 3}` keeps one verified backup per
+calendar month for up to three months with snapshots. The job still makes
+backups on its regular schedule.
 
 ## Restore a snapshot
 

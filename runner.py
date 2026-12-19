@@ -24,11 +24,15 @@ FORTNIGHT_START = date(1970, 1, 5)
 
 @dataclass(frozen=True)
 class Retention:
-    daily: int = 7
-    weekly: int = 4
+    daily: int = 0
+    weekly: int = 0
     fortnightly: int = 0
     monthly: int = 0
     yearly: int = 0
+
+    @property
+    def enabled(self):
+        return any((self.daily, self.weekly, self.fortnightly, self.monthly, self.yearly))
 
 
 @dataclass(frozen=True)
@@ -65,23 +69,22 @@ def strings(value, label):
     return [text(item, label) for item in value]
 
 
-def count(value, label, minimum):
-    if type(value) is not int or value < minimum:
-        raise ValueError(f"{label} must be an integer of at least {minimum}")
+def count(value, label):
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{label} must be a nonnegative integer")
     return value
 
 
 def retention_policy(settings):
     if not isinstance(settings, dict):
         raise ValueError("retention must be an object")
-    defaults = Retention()
     fields = ("daily", "weekly", "fortnightly", "monthly", "yearly")
     unknown = set(settings) - set(fields)
     if unknown:
         raise ValueError(f"Unknown retention options: {', '.join(sorted(unknown))}")
     return Retention(**{
-        field: count(settings.get(field, getattr(defaults, field)), f"{field} retention", int(field == "daily"))
-        for field in fields
+        field: count(value, f"{field} retention")
+        for field, value in settings.items()
     })
 
 
@@ -148,6 +151,8 @@ def local_date(snapshot, zone):
 
 
 def retention_ids(complete, zone, policy):
+    if not policy.enabled:
+        return {item["id"] for item in complete}
     if not complete:
         return set()
 
@@ -179,6 +184,8 @@ def retention_ids(complete, zone, policy):
 
 
 def expire(job, zone, complete):
+    if not job.retention.enabled:
+        return
     keep = retention_ids(complete, zone, job.retention)
     if not keep:
         raise ValueError("Retention requires a verified snapshot")

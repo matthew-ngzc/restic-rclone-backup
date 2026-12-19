@@ -1,7 +1,7 @@
 import unittest
 from zoneinfo import ZoneInfo
 
-from runner import Retention, retention_ids
+from runner import Retention, retention_ids, retention_policy
 
 
 def snapshot(identifier, timestamp):
@@ -9,7 +9,34 @@ def snapshot(identifier, timestamp):
 
 
 class RetentionTests(unittest.TestCase):
-    def test_default_policy_keeps_daily_window_and_four_weekly_buckets(self):
+    def test_omitted_retention_defaults_to_all_zero_and_keeps_every_snapshot(self):
+        complete = [
+            snapshot("latest", "2025-03-20T18:00:00+00:00"),
+            snapshot("same-day-older", "2025-03-20T10:00:00+00:00"),
+            snapshot("older", "2025-02-20T18:00:00+00:00"),
+        ]
+
+        self.assertEqual(Retention(), Retention(0, 0, 0, 0, 0))
+        self.assertEqual(retention_policy({}), Retention())
+        self.assertEqual(
+            retention_ids(complete, ZoneInfo("UTC"), Retention()),
+            {item["id"] for item in complete},
+        )
+
+    def test_partial_retention_settings_default_other_tiers_to_zero(self):
+        self.assertEqual(
+            retention_policy({"weekly": 2}),
+            Retention(daily=0, weekly=2),
+        )
+        self.assertEqual(
+            retention_policy({"daily": 0, "monthly": 3}),
+            Retention(daily=0, monthly=3),
+        )
+
+    def test_explicit_zero_daily_retention_is_allowed(self):
+        self.assertEqual(retention_policy({"daily": 0}), Retention())
+
+    def test_explicit_daily_and_weekly_policy_keeps_legacy_windows(self):
         complete = [
             snapshot("latest", "2025-03-20T18:00:00+00:00"),
             snapshot("same-day-older", "2025-03-20T10:00:00+00:00"),
@@ -23,9 +50,8 @@ class RetentionTests(unittest.TestCase):
             snapshot("weekly-jan15", "2025-01-15T18:00:00+00:00"),
         ]
 
-        self.assertEqual(Retention(), Retention(7, 4, 0, 0, 0))
         self.assertEqual(
-            retention_ids(complete, ZoneInfo("UTC"), Retention()),
+            retention_ids(complete, ZoneInfo("UTC"), Retention(daily=7, weekly=4)),
             {
                 "latest",
                 "daily-19",
@@ -35,6 +61,25 @@ class RetentionTests(unittest.TestCase):
                 "weekly-feb20",
                 "weekly-feb10",
             },
+        )
+
+    def test_monthly_only_keeps_latest_snapshot_from_newest_available_months(self):
+        complete = [
+            snapshot("march-latest", "2025-03-20T18:00:00+00:00"),
+            snapshot("march-same-day-older", "2025-03-20T10:00:00+00:00"),
+            snapshot("february-latest", "2025-02-10T18:00:00+00:00"),
+            snapshot("february-earlier", "2025-02-02T18:00:00+00:00"),
+            snapshot("january-latest", "2025-01-31T18:00:00+00:00"),
+            snapshot("december", "2024-12-31T18:00:00+00:00"),
+        ]
+
+        self.assertEqual(
+            retention_ids(
+                complete,
+                ZoneInfo("UTC"),
+                Retention(monthly=3),
+            ),
+            {"march-latest", "february-latest", "january-latest"},
         )
 
     def test_daily_selection_uses_local_date_at_timezone_boundary(self):
