@@ -18,14 +18,6 @@
       "rclone_config": "/credentials/rclone.conf",
       "mounts": { "/sources/files": "./source-files" },
       "initialize": true
-    },
-    "application-export": {
-      "schedule": "04:00",
-      "repository": "/repositories/application-export",
-      "export_command": ["/collectors/export-app"],
-      "mounts": { "/collectors/export-app": "./export-app" },
-      "retention": { "daily": 7, "weekly": 4 },
-      "healthchecks_url_file": "/credentials/application-healthchecks-url"
     }
   }
 }
