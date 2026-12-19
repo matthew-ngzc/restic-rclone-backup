@@ -69,7 +69,7 @@ mkdir -p config credentials state restore repositories source-files
 ```
 
 If `~/app-backup` already exists, choose a new directory. For Steps 2 through 8,
-run commands from **`~/app-backup`, beside `compose.yaml`**, unless the step
+run commands from **`~/app-backup`, beside `docker-compose.yml`**, unless the step
 names another computer. If you open a new terminal, run
 `cd "$HOME/app-backup"` first. Keep the `state` directory between container
 recreations.
@@ -78,7 +78,7 @@ recreations.
 <summary>Docker permissions and which files to edit</summary>
 
 The container defaults to UID and GID 1000. Run `id -u` and `id -g` to see
-your own IDs. If they differ, create the `.env` file beside `compose.yaml`
+your own IDs. If they differ, create the `.env` file beside `docker-compose.yml`
 as the user who owns the backup files:
 
 ```sh
@@ -91,7 +91,7 @@ The container needs read access to the source and write access to
 | File | Use |
 | --- | --- |
 | [`services.json`](examples/services.json) | Edit schedules, destinations, and the paths each job can access here. |
-| [`compose.yaml`](examples/compose.yaml) | Starts the image and loads `mounts.yml`. |
+| [`docker-compose.yml`](examples/docker-compose.yml) | Starts the image and loads `mounts.yml`. |
 | [`render-config.py`](examples/render-config.py) | Generates `mounts.yml` and `config/jobs.json`. |
 | `config/jobs.json` | The generated job file the image reads. You can supply this file and your own mounts if you manage Compose separately. |
 
@@ -218,9 +218,49 @@ Change that name in `services.json` if your existing remote has a different
 name. A usable config with an authorized remote skips the setup menu.
 
 <details>
+<summary>Write rclone.conf from Google Drive credentials you already have</summary>
+
+If you have an authorized OAuth token but no rclone config, create the file
+directly. Run these commands from the backup directory:
+
+```sh
+touch credentials/rclone.conf
+chmod 600 credentials/rclone.conf
+nano credentials/rclone.conf
+```
+
+Add a section like this. Replace the placeholders with the OAuth client and
+token values that Google issued. Use the same client and scope that authorized
+the token.
+
+```ini
+[backup-drive]
+type = drive
+client_id = YOUR_OAUTH_CLIENT_ID
+client_secret = YOUR_OAUTH_CLIENT_SECRET
+scope = drive.file
+token = {"access_token":"YOUR_ACCESS_TOKEN","token_type":"Bearer","refresh_token":"YOUR_REFRESH_TOKEN","expiry":"ACTUAL_RFC3339_EXPIRY"}
+```
+
+The refresh token lets scheduled backups continue after the access token
+expires. A client ID and secret alone identify the app. Google still needs to
+authorize that app to access your Drive. If you already have a service account
+with access to the target, you can instead put its credentials JSON in
+`credentials/` and set `service_account_file` to its container path. See
+[rclone's Google Drive configuration options](https://rclone.org/drive/).
+
+With complete credentials, continue to Step 5. The image reads this file
+directly. [rclone's noninteractive setup command](https://rclone.org/commands/rclone_config_create/)
+also accepts options, but it still needs valid authorization. Use the file
+to keep tokens out of command arguments and shell history.
+
+</details>
+
+<details>
 <summary>Create a Google Drive remote for the first time</summary>
 
-1. On a computer with a browser, [install rclone](https://rclone.org/install/)
+1. [Create a Google OAuth client for rclone](https://rclone.org/drive/#making-your-own-client-id).
+   On a computer with a browser, [install rclone](https://rclone.org/install/)
    if needed. Run these commands there:
 
    ```sh
@@ -229,9 +269,10 @@ name. A usable config with an authorized remote skips the setup menu.
    ```
 
 2. Enter `n` for **New remote**. Use the name `backup-drive` and enter
-   `drive` for Google Drive when asked for the storage type. Follow the
-   sign-in prompts in the browser. Confirm the new remote, then enter `q`
-   to quit. [Google Drive configuration guide](https://rclone.org/drive/)
+   `drive` for Google Drive when asked for the storage type. Enter your
+   OAuth client ID and secret, then complete authorization in the browser.
+   Confirm the new remote and enter `q` to quit.
+   [Google Drive configuration guide](https://rclone.org/drive/)
 3. Transfer `backup-rclone.conf` privately to the backup host and install
    it as `credentials/rclone.conf` using the command above.
 
@@ -254,7 +295,7 @@ can refresh its tokens.
 
 ## Step 5. Generate the config and start the backup service
 
-From the directory containing `compose.yaml`, run these two commands:
+From the directory containing `docker-compose.yml`, run these two commands:
 
 ```sh
 python3 render-config.py --jobs config/jobs.json &&
