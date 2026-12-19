@@ -1,7 +1,6 @@
 # Restic and rclone backup image
 
-Back up a folder to Google Drive, restore a file to check it, then schedule the
-backup. The example uses the public
+Schedule a folder backup to Google Drive and restore a file to check it. The example uses the public
 `ghcr.io/matthew-ngzc/restic-rclone-backup:0.1.1` image on Linux `amd64` or
 `arm64`.
 
@@ -20,8 +19,9 @@ flowchart LR
 
 ## Step 1. Create the backup directory
 
-**1a.** In a Linux terminal, check that Git, [Docker Compose](https://docs.docker.com/compose/install/),
-and Python 3.9 or later are available.
+**1a.** On the Linux backup host, open a terminal in the directory where you
+want to download the example. Check that Git, Docker Compose, and Python are
+available. The renderer requires Python 3.9 or later.
 
 ```sh
 git --version
@@ -29,8 +29,35 @@ docker compose version
 python3 --version
 ```
 
+If a command is missing or Python is too old, install or update that tool,
+then rerun the checks.
+
+<details>
+<summary>Install or update the tools</summary>
+
+- **Git.** Install or update your distribution's `git` package.
+  [Git installation guide](https://git-scm.com/install/linux)
+- **Docker Compose.** Install Docker Engine and the current Compose plugin
+  if `docker compose version` fails. Upgrade the plugin if you have only the
+  legacy `docker-compose` command or Compose rejects the example file.
+  [Docker Engine install guide](https://docs.docker.com/engine/install/) ·
+  [Install or update the Compose plugin](https://docs.docker.com/compose/install/linux/)
+- **Python.** Install a supported Python 3 release from your distribution.
+  If your current `python3` is below 3.9, install a newer Python and use its
+  command in Step 5. [Python releases](https://www.python.org/downloads/)
+
+On Debian or Ubuntu, this installs Git or Python if they are missing and
+updates them to the versions offered by your configured repositories:
+
+```sh
+sudo apt update
+sudo apt install git python3
+```
+
+</details>
+
 **1b.** Download the [example files](examples/) and copy them to a new
-directory. Run the rest of the commands from `~/app-backup`.
+directory. This step moves your terminal into `~/app-backup`.
 
 ```sh
 git clone https://github.com/matthew-ngzc/restic-rclone-backup.git &&
@@ -41,8 +68,11 @@ umask 077 &&
 mkdir -p config credentials state restore repositories source-files
 ```
 
-If `~/app-backup` already exists, choose a new directory. Keep the `state`
-directory between container recreations.
+If `~/app-backup` already exists, choose a new directory. For Steps 2 through 8,
+run commands from **`~/app-backup`, beside `compose.yaml`**, unless the step
+names another computer. If you open a new terminal, run
+`cd "$HOME/app-backup"` first. Keep the `state` directory between container
+recreations.
 
 <details>
 <summary>Docker permissions and which files to edit</summary>
@@ -97,11 +127,16 @@ The line should start with `-rw-------`. Keep the password available
 separately from the backup so you can restore on a replacement host.
 
 <details>
-<summary>What mode 600 means</summary>
+<summary>Why the password is in a separate file</summary>
 
-The owner can read and write the file. Other users have no access through
-the file's permission bits. Keep the password file and rclone credentials
-out of Git.
+Image 0.1.1 reads the password from `password_file`. Set that field to the
+container path, such as `/credentials/restic-password`. The image has no
+inline password field. A secret manager can also supply the file. Keep the
+password out of `services.json` and the
+generated files so you can share the configuration without sharing the
+password. A private repository does not keep a password out of copies or Git
+history. Mode 600 gives read and write access to the file's owner, so the
+container UID must match that owner or otherwise have access.
 
 </details>
 
@@ -164,85 +199,118 @@ and use that repository's password. Keep a separate destination per job.
 
 </details>
 
-## Step 4. Generate and check the config
+## Step 4. Provide storage credentials
 
-**4a.** Generate both files from your service definitions.
+**Already have an authorized rclone config?** Copy it to
+`credentials/rclone.conf` and continue to Step 5. Run `rclone config file`
+on the computer where the remote is configured to find the file. Transfer it
+privately to the backup host. On the backup host, replace the source path below
+with the location of that copy.
 
 ```sh
-python3 render-config.py --jobs config/jobs.json
-ls mounts.yml config/jobs.json
+install -m 600 /path/to/existing/rclone.conf credentials/rclone.conf
 ```
 
-**4b.** Check that Compose can read the mounts and that the image accepts the
-job.
+Keep an existing `credentials/rclone.conf` if it already has the remote you
+need. The remote name must match the second part of `repository_root`.
+For the example, `rclone:backup-drive:Backups/backup-host` uses `backup-drive`.
+Change that name in `services.json` if your existing remote has a different
+name. A usable config with an authorized remote skips the setup menu.
+
+<details>
+<summary>Create a Google Drive remote for the first time</summary>
+
+1. On a computer with a browser, [install rclone](https://rclone.org/install/)
+   if needed. Run these commands there:
+
+   ```sh
+   umask 077
+   rclone --config "$HOME/backup-rclone.conf" config
+   ```
+
+2. Enter `n` for **New remote**. Use the name `backup-drive` and enter
+   `drive` for Google Drive when asked for the storage type. Follow the
+   sign-in prompts in the browser. Confirm the new remote, then enter `q`
+   to quit. [Google Drive configuration guide](https://rclone.org/drive/)
+3. Transfer `backup-rclone.conf` privately to the backup host and install
+   it as `credentials/rclone.conf` using the command above.
+
+Google authorization is needed the first time you create that remote or if
+Google revokes its access. Keep the credentials directory writable so rclone
+can refresh its tokens.
+
+</details>
+
+<details>
+<summary>Use a local repository and skip rclone</summary>
+
+1. Set `"repository": "/repositories/files"` on the `files` job.
+2. Remove `rclone_config` from that job. The example mounts the writable
+   host directory `./repositories` at `/repositories`.
+3. Skip the rclone instructions and continue to Step 5. Use
+   `/repositories/files` in the restore commands.
+
+</details>
+
+## Step 5. Generate the config and start the backup service
+
+From the directory containing `compose.yaml`, run these two commands:
+
+```sh
+python3 render-config.py --jobs config/jobs.json &&
+docker compose up -d
+```
+
+The first command generates `mounts.yml` and `config/jobs.json`. Compose
+needs the mount file before it can start the scheduler. On the first scheduled
+run, the example's
+`initialize: true` creates the repository if it is missing. For an existing
+repository, omit `initialize` and use its original password.
+
+<details>
+<summary>Check the files or troubleshoot startup</summary>
+
+After rendering, run these checks separately if you need to troubleshoot:
 
 ```sh
 docker compose config --quiet
 docker compose run --rm backup check-config
+docker compose logs --tail 50 backup
 ```
 
-Look for `Configuration is valid for 1 backup jobs`. Repeat this step every
-time you edit `services.json`. Make edits in `services.json` so the next
-render keeps them.
-
-## Step 5. Connect Google Drive
-
-**5a.** Open rclone's setup menu inside the container.
-
-```sh
-docker compose run --rm --entrypoint rclone backup config
-```
-
-**5b.** Enter `n` for **New remote**. Name it `backup-drive`. At the
-`Storage` prompt, enter `drive` for Google Drive. Follow the prompts until
-rclone asks whether to use a browser on this machine.
-
-**5c.** Answer **No**. On a computer with rclone and a browser, run the
-`rclone authorize` command printed by the setup. Sign in to Google Drive
-and paste the resulting token back into the setup prompt. Confirm the new
-remote, then enter `q` to quit. See [rclone's remote setup guide](https://rclone.org/remote_setup/).
-
-**5d.** Check that the saved remote appears.
+If you use rclone, check that the expected remote appears:
 
 ```sh
 docker compose run --rm --entrypoint rclone backup listremotes
 ```
 
-Look for `backup-drive:`.
-
-<details>
-<summary>Configure Drive directly on the host or use a local repository</summary>
-
-**Host with a browser.** If rclone is already installed on your backup host,
-run `rclone --config credentials/rclone.conf config` there. You can answer
-**Yes** to the browser prompt. Use the same remote name, `backup-drive`.
-See [Google Drive options](https://rclone.org/drive/) for the rclone prompts.
-
-**Local repository.** To try the guide without Drive:
-
-1. Set `"repository": "/repositories/files"` on the `files` job.
-2. Remove `rclone_config` from that job. The example's writable
-   `./repositories` mount holds the local repository.
-3. Repeat Step 4, skip the rclone commands in Step 5, and use
-   `/repositories/files` in the restore commands.
-
 </details>
 
-## Step 6. Run the first backup
+## Step 6. Confirm the first backup
+
+```sh
+docker compose logs --tail 50 backup
+```
+
+Look for `files: verified backup` followed by a snapshot ID. On a fresh setup,
+the scheduler waits until today's scheduled time if it is still ahead.
+If that time has passed, the scheduler runs the backup when it starts.
+
+<details>
+<summary>Run a backup now or initialize a repository manually</summary>
+
+If the scheduler is idle and you want to try a backup before its scheduled
+time, run:
 
 ```sh
 docker compose run --rm backup run files
 ```
 
-Wait for `files: verified backup` followed by a snapshot ID. The runner
-reads back the saved manifest before marking a snapshot verified.
+A manual run does not record the scheduled run as complete. The regular
+backup still runs when it becomes due.
 
-<details>
-<summary>Initialize a new repository manually</summary>
-
-If you left out `initialize` but still want a new repository, run
-`docker compose run --rm backup init files` once, then rerun Step 6.
-Use this only for a new destination.
+For a new repository without `initialize: true`, run
+`docker compose run --rm backup init files` once before the first backup.
 
 </details>
 
@@ -279,31 +347,18 @@ If you used a different source, inspect its files under `restore/first-check`
 instead. On a replacement host, recover the original Restic password and
 reauthorize the remote if needed before restoring.
 
-## Step 8. Start the scheduler
+## Step 8. Apply changes when you edit a job
+
+Edit `services.json` and regenerate both outputs. Recreate the container so
+it mounts the new `config/jobs.json`.
 
 ```sh
-docker compose up -d
-docker compose ps
-docker compose logs --tail 50 backup
-```
-
-The backup container should be running. Jobs run one at a time. The scheduler
-can catch up after downtime. When you edit a job, repeat Step 4 and apply it:
-
-```sh
+python3 render-config.py --jobs config/jobs.json &&
 docker compose up -d --force-recreate backup
 ```
 
-Look for `JOB: verified backup ID` in the logs after the job runs.
-
-<details>
-<summary>Why a second backup may start right away</summary>
-
-The manual run in Step 6 checks that the backup works. If today's scheduled
-time has passed when the scheduler starts, the scheduler runs that backup
-once to catch up.
-
-</details>
+After the next run, look for `JOB: verified backup ID` in the logs. Jobs run
+one at a time. The scheduler catches up after downtime.
 
 ## Add an export, retention, or alerts
 
@@ -318,10 +373,9 @@ once to catch up.
    it executable.
 3. Remove `healthchecks_url_file` if you are leaving alerts off. The example
    writes to a local repository, so it omits `rclone_config`.
-4. Repeat Step 4. For a new repository, run
-   `docker compose run --rm backup init application-export` once. Run
-   `docker compose run --rm backup run application-export` to check the
-   backup before recreating the scheduler as shown in Step 8.
+4. Run the renderer command in Step 8. For a new repository, run
+   `docker compose run --rm backup init application-export` once. Apply the
+   Compose command in Step 8 and check the logs after the backup runs.
 
 An export-only job can omit `paths`. If you also want raw files in the same
 snapshot, list their mounted container paths under `paths`. An exporter that
@@ -341,8 +395,8 @@ The export example keeps daily and weekly snapshots:
 
 Omit tiers you do not use. Their counts default to zero. The supported tiers
 are `daily`, `weekly`, `fortnightly`, `monthly`, and `yearly`. An empty
-object keeps everything and overrides a shared retention default. Repeat
-Step 4 and recreate the scheduler after changing the policy.
+object keeps everything and overrides a shared retention default. Apply
+the change using Step 8.
 
 </details>
 
@@ -353,7 +407,8 @@ Step 4 and recreate the scheduler after changing the policy.
    for the job. Match its schedule and timezone. Allow grace time for both
    the backup and any jobs ahead of it.
 2. Choose a notification channel. Copy the base HTTPS ping URL from the
-   check. Create the private file below, then paste the URL on one line.
+   check, without appending `/start` or `/fail`. Create the private file
+   below, then paste the URL on one line.
 
    ```sh
    touch credentials/application-healthchecks-url
@@ -362,11 +417,14 @@ Step 4 and recreate the scheduler after changing the policy.
    ```
 
 3. Set `"healthchecks_url_file": "/credentials/application-healthchecks-url"`
-   on that job. Repeat Step 4 and recreate the scheduler.
-4. Run the job once and confirm the check shows a successful ping after the
-   backup finishes.
+   on that job. Apply the change using Step 8.
+4. After the backup finishes, confirm that the check shows a successful ping.
 
-Use one check and URL file per monitored job. The runner sends start, success,
-and failure signals. Omit `healthchecks_url_file` on jobs without alerts.
+The base HTTPS ping URL is the only credential the runner needs. It already
+contains the check's identifier or ping key. No management API key is needed.
+Treat the URL as a secret because anyone with it can report success or failure.
+Image 0.1.1 reads it from a one-line file so it stays out of the job config.
+Use one check per monitored job. Omit `healthchecks_url_file` on jobs without
+alerts. [Healthchecks.io ping API](https://healthchecks.io/docs/http_api/)
 
 </details>
