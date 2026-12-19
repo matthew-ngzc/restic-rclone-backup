@@ -43,9 +43,36 @@ The image runs as UID and GID 1000. Give that account access to the sources, cre
 
 Authorize the chosen Drive account with `rclone config` and place its config and the Restic password in the private credentials directory. rclone needs write access there to refresh its OAuth credentials. With the `drive.file` scope, let rclone create the new folders. Keep a recovery copy of the Restic password outside the host and Drive.
 
-Set `initialize` only for a destination you intend to create. After a job has opened its repository, the state volume records that fact and the runner treats a missing repository as an error. Each successful run adds a verified snapshot. Retention keeps one snapshot per daily date and up to the configured number of older weekly snapshots.
+Set `initialize` only for a destination you intend to create. After a job has opened its repository, the state volume records that fact and the runner treats a missing repository as an error.
 
 Use `docker compose run --rm backup check-config` to validate job settings, then `docker compose run --rm backup run app` for a first backup. Start the scheduler with `docker compose up -d`. Keep the named volume across recreations for the schedule and repository history.
+
+## Retention
+
+Set retention per job. The defaults are seven daily dates, four older weeks,
+and zero fortnightly, monthly, or yearly snapshots. For a document archive
+with a longer recovery window, use a policy such as this one.
+
+```json
+"retention": {
+  "daily": 7,
+  "weekly": 4,
+  "fortnightly": 0,
+  "monthly": 6,
+  "yearly": 2
+}
+```
+
+The runner keeps the latest verified snapshot per date in the daily window,
+which ends on the latest verified backup's local date. It then selects one
+snapshot per older period in order of increasing length. Each tier looks
+before the oldest period selected by the previous tier. Empty periods have
+no recovery point, so it can take time to fill every tier.
+
+Weeks start on Monday. Fortnights are fixed 14-day periods starting from
+Monday, January 5, 1970. Months and years follow the calendar. The job's
+timezone defines date boundaries. Set a tier to zero to skip it. Daily
+retention must be at least one.
 
 ## Restore a snapshot
 

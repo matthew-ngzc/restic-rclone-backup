@@ -8,7 +8,7 @@ import signal
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -19,6 +19,16 @@ STATE = Path("/state")
 CONFIG = Path("/config/jobs.json")
 JOB_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 SNAPSHOT_ID = re.compile(r"[a-f0-9]{64}")
+FORTNIGHT_START = date(1970, 1, 5)
+
+
+@dataclass(frozen=True)
+class Retention:
+    daily: int = 7
+    weekly: int = 4
+    fortnightly: int = 0
+    monthly: int = 0
+    yearly: int = 0
 
 
 @dataclass(frozen=True)
@@ -31,8 +41,7 @@ class Job:
     rclone_config: str | None
     paths: list[str]
     export_command: list[str]
-    daily: int
-    weekly: int
+    retention: Retention
     initialize: bool
 
     @property
@@ -62,6 +71,20 @@ def count(value, label, minimum):
     return value
 
 
+def retention_policy(settings):
+    if not isinstance(settings, dict):
+        raise ValueError("retention must be an object")
+    defaults = Retention()
+    fields = ("daily", "weekly", "fortnightly", "monthly", "yearly")
+    unknown = set(settings) - set(fields)
+    if unknown:
+        raise ValueError(f"Unknown retention options: {', '.join(sorted(unknown))}")
+    return Retention(**{
+        field: count(settings.get(field, getattr(defaults, field)), f"{field} retention", int(field == "daily"))
+        for field in fields
+    })
+
+
 def load_config(path):
     config = json.loads(path.read_bytes())
     hostname = text(config["hostname"], "hostname")
@@ -84,16 +107,14 @@ def load_config(path):
         rclone_config = spec.get("rclone_config")
         if repository.startswith("rclone:") or rclone_config is not None:
             rclone_config = text(rclone_config, "rclone_config")
-        retention = spec["retention"]
+        retention = retention_policy(spec.get("retention", {}))
         initialize = spec.get("initialize", False)
         if not isinstance(initialize, bool):
             raise ValueError(f"{name}: initialize must be true or false")
         jobs[name] = Job(
             name, hostname, schedule, repository,
             text(spec["password_file"], "password_file"), rclone_config, paths, export,
-            count(retention["daily"], "daily retention", 1),
-            count(retention["weekly"], "weekly retention", 0),
-            initialize,
+            retention, initialize,
         )
     if not jobs:
         raise ValueError("Configure at least one backup job")
@@ -126,17 +147,41 @@ def local_date(snapshot, zone):
     return datetime.fromisoformat(snapshot["time"]).astimezone(zone).date()
 
 
-def expire(job, zone, complete):
+def retention_ids(complete, zone, policy):
+    if not complete:
+        return set()
+
     by_date = {}
     for snapshot in sorted(complete, key=lambda item: datetime.fromisoformat(item["time"]), reverse=True):
         by_date.setdefault(local_date(snapshot, zone), snapshot["id"])
-    cutoff = max(by_date) - timedelta(days=job.daily - 1)
+    cutoff = max(by_date) - timedelta(days=policy.daily - 1)
     keep = {identifier for day, identifier in by_date.items() if day >= cutoff}
-    weeks = {}
-    for day, identifier in by_date.items():
-        if day < cutoff:
-            weeks.setdefault(day.isocalendar()[:2], identifier)
-    keep.update(list(weeks.values())[:job.weekly])
+
+    tiers = (
+        (policy.weekly, lambda day: day - timedelta(days=day.weekday())),
+        (policy.fortnightly, lambda day: day - timedelta(days=(day - FORTNIGHT_START).days % 14)),
+        (policy.monthly, lambda day: day.replace(day=1)),
+        (policy.yearly, lambda day: day.replace(month=1, day=1)),
+    )
+    for limit, bucket_start in tiers:
+        if limit == 0:
+            continue
+        buckets = {}
+        for day, identifier in by_date.items():
+            if day < cutoff:
+                buckets.setdefault(bucket_start(day), identifier)
+                if len(buckets) == limit:
+                    break
+        if buckets:
+            keep.update(buckets.values())
+            cutoff = min(buckets)
+    return keep
+
+
+def expire(job, zone, complete):
+    keep = retention_ids(complete, zone, job.retention)
+    if not keep:
+        raise ValueError("Retention requires a verified snapshot")
     expired = [item["id"] for item in complete if item["id"] not in keep]
     expired.extend(item["id"] for item in list_snapshots(job, job.pending))
     if any(not SNAPSHOT_ID.fullmatch(identifier) for identifier in expired):
