@@ -2,3 +2,4 @@
 !Dockerfile
 !runner.py
 !schedule.py
+!healthchecks.py

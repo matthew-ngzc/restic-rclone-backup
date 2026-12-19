@@ -12,6 +12,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from healthchecks import monitor
 from schedule import serve
 
 
@@ -47,6 +48,7 @@ class Job:
     export_command: list[str]
     retention: Retention
     initialize: bool
+    healthchecks_url_file: str | None = None
 
     @property
     def ready(self):
@@ -114,10 +116,13 @@ def load_config(path):
         initialize = spec.get("initialize", False)
         if not isinstance(initialize, bool):
             raise ValueError(f"{name}: initialize must be true or false")
+        healthchecks_file = spec.get("healthchecks_url_file")
+        if healthchecks_file is not None:
+            healthchecks_file = text(healthchecks_file, "healthchecks_url_file")
         jobs[name] = Job(
             name, hostname, schedule, repository,
             text(spec["password_file"], "password_file"), rclone_config, paths, export,
-            retention, initialize,
+            retention, initialize, healthchecks_file,
         )
     if not jobs:
         raise ValueError("Configure at least one backup job")
@@ -224,42 +229,47 @@ def collect(job, stage):
 def run_job(job, zone):
     with (STATE / "runner.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        opened = STATE / f"{job.name}.repository-opened"
-        try:
-            initial = list_snapshots(job, job.ready)
-        except ResticError as error:
-            if error.status != 10 or not job.initialize or opened.exists():
-                raise
-            restic(job, "init")
-            initial = list_snapshots(job, job.ready)
-        opened.touch()
-        before = {item["id"] for item in initial}
-        stage = STATE / f"{job.name}.staging"
-        if stage.exists():
-            shutil.rmtree(stage)
-        stage.mkdir(mode=0o700)
-        try:
-            manifest = collect(job, stage)
-            events = restic(
-                job, "backup", "--json", "--host", job.hostname, "--tag", job.pending,
-                "--", ".", *job.paths, cwd=stage,
-            )
-            identifier = json.loads(events.splitlines()[-1])["snapshot_id"]
-            if not SNAPSHOT_ID.fullmatch(identifier):
-                raise ValueError("Restic returned an invalid snapshot ID")
-            saved_manifest = restic(job, "dump", identifier, "backup-manifest.json")
-            if saved_manifest != manifest:
-                raise ValueError("The uploaded manifest differs from the collected manifest")
-        finally:
-            shutil.rmtree(stage)
+        with monitor(job.name, job.healthchecks_url_file):
+            backup(job, zone)
 
-        restic(job, "tag", "--add", job.ready, "--remove", job.pending, identifier)
-        complete = list_snapshots(job, job.ready)
-        published = [item["id"] for item in complete if item["id"] not in before]
-        if len(published) != 1:
-            raise ValueError("Could not identify the verified snapshot")
-        expire(job, zone, complete)
-        print(f"{job.name}: verified backup {published[0]}", flush=True)
+
+def backup(job, zone):
+    opened = STATE / f"{job.name}.repository-opened"
+    try:
+        initial = list_snapshots(job, job.ready)
+    except ResticError as error:
+        if error.status != 10 or not job.initialize or opened.exists():
+            raise
+        restic(job, "init")
+        initial = list_snapshots(job, job.ready)
+    opened.touch()
+    before = {item["id"] for item in initial}
+    stage = STATE / f"{job.name}.staging"
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir(mode=0o700)
+    try:
+        manifest = collect(job, stage)
+        events = restic(
+            job, "backup", "--json", "--host", job.hostname, "--tag", job.pending,
+            "--", ".", *job.paths, cwd=stage,
+        )
+        identifier = json.loads(events.splitlines()[-1])["snapshot_id"]
+        if not SNAPSHOT_ID.fullmatch(identifier):
+            raise ValueError("Restic returned an invalid snapshot ID")
+        saved_manifest = restic(job, "dump", identifier, "backup-manifest.json")
+        if saved_manifest != manifest:
+            raise ValueError("The uploaded manifest differs from the collected manifest")
+    finally:
+        shutil.rmtree(stage)
+
+    restic(job, "tag", "--add", job.ready, "--remove", job.pending, identifier)
+    complete = list_snapshots(job, job.ready)
+    published = [item["id"] for item in complete if item["id"] not in before]
+    if len(published) != 1:
+        raise ValueError("Could not identify the verified snapshot")
+    expire(job, zone, complete)
+    print(f"{job.name}: verified backup {published[0]}", flush=True)
 
 
 def shutdown(_signal, _frame):

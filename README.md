@@ -76,6 +76,25 @@ For example, `"retention": {"monthly": 3}` keeps one verified backup per
 calendar month for up to three months with snapshots. The job still makes
 backups on its regular schedule.
 
+## Healthchecks.io monitoring
+
+Create one Healthchecks.io check per backup job. Use the job's schedule and
+timezone. For a job scheduled at 03:00, enter `0 3 * * *` and allow enough
+grace time for earlier jobs in the queue and for the backup to finish.
+
+Save the check's private HTTPS ping URL as a single line in a file in the
+mounted credentials directory. Add the file path to that job's config.
+
+```json
+"healthchecks_url_file": "/credentials/app-healthchecks-url"
+```
+
+The runner sends a start signal, then reports success after snapshot
+verification and any configured cleanup. A failed backup sends a failure
+signal. Healthchecks.io can also alert when the job never starts. Omit the
+field to disable monitoring. If a ping fails, the backup proceeds and the
+runner logs a warning without including the private URL. [Healthchecks.io ping API](https://healthchecks.io/docs/http_api/)
+
 ## Restore a snapshot
 
 Configure Restic and rclone on a recovery machine. Set `RCLONE_CONFIG` to the authorized rclone config, `RESTIC_PASSWORD_FILE` to the recovered password file, and `RESTIC_REPOSITORY` to the job's repository. Select and restore a verified snapshot.
