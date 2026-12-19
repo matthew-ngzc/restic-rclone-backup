@@ -7,7 +7,7 @@ Schedule a folder backup to Google Drive and restore a file to check it. The exa
 ## Setup outline
 
 1. [Install the tools and create the backup directory](#step-1-create-the-backup-directory).
-2. [Set the Restic password in `.env`](#step-2-set-the-restic-password-in-env).
+2. [Fill in `.env`](#step-2-set-the-restic-password-in-env).
 3. [Set up the backup job](#step-3-set-up-the-file-job-in-servicesjson).
 4. [Connect Google Drive or choose local storage](#step-4-connect-google-drive).
 5. [Generate the config and start Compose](#step-5-generate-the-config-and-start-the-backup-service).
@@ -15,7 +15,9 @@ Schedule a folder backup to Google Drive and restore a file to check it. The exa
 
 - [Restore a backup](#restore-a-backup)
 - [Update backup jobs](#update-backup-jobs)
-- [Optional setup for exports, retention, and alerts](#add-an-export-retention-or-alerts)
+- [Retention](#retention)
+- [Application exports](#application-exports)
+- [Backup alerts](#backup-alerts)
 
 Edit `services.json` when you add or change a job. The renderer creates the
 files that Compose and the image read.
@@ -88,14 +90,7 @@ names another computer. If you open a new terminal, run
 recreations.
 
 <details>
-<summary>Docker permissions and which files to edit</summary>
-
-The container defaults to UID and GID 1000. Run `id -u` and `id -g` to see
-your own IDs. If they differ, add `BACKUP_UID` and `BACKUP_GID` to the
-`.env` file in Step 2. Use the IDs of the user who owns the backup files.
-
-The container needs read access to the source and write access to
-`credentials/`, `state/`, `restore/`, and any local repository.
+<summary>Which files to edit</summary>
 
 | File | Use |
 | --- | --- |
@@ -146,17 +141,62 @@ ls -l .env
 
 The line should start with `-rw-------`.
 
+### Values to put in .env
+
+The [environment template](examples/.env.example) lists the example's
+variables. Fill in the required password and leave optional values blank
+or commented out unless you use them.
+
+| Variable | What to enter |
+| --- | --- |
+| `RESTIC_PASSWORD` | **Required.** The password for the Restic repository. Jobs use this by default. |
+| `HEALTHCHECKS_URL` | Base ping URL for the example file job. Leave blank to skip its alerts. |
+| `HEALTHCHECKS_APPLICATION_EXPORT_URL` | Base ping URL for the optional application export job. Leave blank to skip its alerts. |
+| `BACKUP_UID`, `BACKUP_GID` | Container user and group IDs. Each defaults to `1000`. |
+| `BACKUP_IMAGE` | Image override for a specific build, tag, or digest. Leave blank to use the example's default image. |
+
 <details>
-<summary>Using .env with Compose</summary>
+<summary>File permissions, user IDs, and passwords per job</summary>
 
 Compose passes the values from `.env` to the backup container. Keep the
 file out of Git and avoid sharing Docker inspection or resolved config
 output, which can show the values. Use single quotes for literal values.
 
-Jobs read `RESTIC_PASSWORD` by default. To give one job a different
-password, set `password_env` on that job to another variable name and add
-that variable to `.env`. When you restore that job directly with Restic,
-provide its password as `RESTIC_PASSWORD`.
+Run `id -u` and `id -g` as the user who owns the backup files. If either
+differs from `1000`, set the corresponding variable above. The container
+needs read access to sources and write access to `credentials/`, `state/`,
+`restore/`, and any local repository.
+
+To give one job a different password, set its `password_env` in
+`services.json` to another variable name and add that variable to `.env`.
+For a direct Restic restore, provide that job's password as `RESTIC_PASSWORD`.
+
+</details>
+
+### Backup alerts
+
+<details>
+<summary>Get backup alerts from Healthchecks.io</summary>
+
+1. [Create a Healthchecks.io check](https://healthchecks.io/docs/configuring_checks/)
+   for the job. Match its schedule and timezone. Allow grace time for both
+   the backup and any jobs ahead of it.
+2. Choose a notification channel. Copy the base HTTPS ping URL from the
+   check, without appending `/start` or `/fail`.
+3. Put the URL in `HEALTHCHECKS_URL` in `.env` for the `files` job.
+   The example already points `healthchecks_url_env` to that variable.
+   If the service is already running, recreate the container after changing
+   `.env`:
+
+   ```sh
+   docker compose up -d --force-recreate backup
+   ```
+
+4. After the backup finishes, confirm that the check shows a successful ping.
+
+Use one check and variable per monitored job. The base HTTPS ping URL is the
+only credential needed. A blank or unset URL leaves alerts off.
+[Healthchecks.io ping API](https://healthchecks.io/docs/http_api/)
 
 </details>
 
@@ -216,6 +256,58 @@ The renderer appends the job name to `repository_root` unless the job sets
 The example includes `"initialize": true` so the first backup can create a
 new repository. If you target an existing repository, remove `initialize`
 and use that repository's password. Keep a separate destination per job.
+
+</details>
+
+### Retention
+
+Omit `retention` to keep every verified snapshot. The `files` example uses this default.
+
+<details>
+<summary>Keep all snapshots or set a retention policy</summary>
+
+> [!CAUTION]
+> Retention can permanently delete existing snapshots after the next verified
+> backup. Check which restore points you need before you enable or shorten it.
+
+To keep only daily snapshots, add `"retention": { "daily": 7 }` to the job.
+To keep daily and weekly snapshots, use the settings from the export example:
+
+```json
+"retention": { "daily": 7, "weekly": 4 }
+```
+
+Omit tiers you do not use. Their counts default to zero. The supported tiers
+are `daily`, `weekly`, `fortnightly`, `monthly`, and `yearly`. An empty
+object keeps everything and overrides a shared retention default. Apply
+the change using [Update backup jobs](#update-backup-jobs).
+
+</details>
+
+### Application exports
+
+<details>
+<summary>Add an application export as another job</summary>
+
+Once the first backup is working, you can add an application export.
+
+1. Copy the named entry from [`application-export.job.json`](examples/application-export.job.json)
+   into the `jobs` object in `services.json`.
+2. Place your app's export script at `./export-app`. It must generate an
+   application-consistent export and write at least one file under the
+   directory named by `BACKUP_EXPORT_DIR`. Run `chmod +x export-app` to make
+   it executable.
+3. Leave `HEALTHCHECKS_APPLICATION_EXPORT_URL` blank if you are leaving
+   alerts off. The example writes to a local repository, so it omits
+   `rclone_config`.
+4. Run the renderer command under [Update backup jobs](#update-backup-jobs).
+   For a new repository, run
+   `docker compose run --rm backup init application-export` once. Apply the
+   Compose command in that section and check the logs after the backup runs.
+
+An export-only job can omit `paths`. If you also want raw files in the same
+snapshot, list their mounted container paths under `paths`. An exporter that
+fetches data from an API may need no source mounts.
 
 </details>
 
@@ -444,73 +536,3 @@ docker compose up -d --force-recreate backup
 
 After the next run, look for `JOB: verified backup ID` in the logs. Jobs run
 one at a time. The scheduler catches up after downtime.
-
-## Add an export, retention, or alerts
-
-<details>
-<summary>Add an application export as another job</summary>
-
-1. Copy the named entry from [`application-export.job.json`](examples/application-export.job.json)
-   into the `jobs` object in `services.json`.
-2. Place your app's export script at `./export-app`. It must generate an
-   application-consistent export and write at least one file under the
-   directory named by `BACKUP_EXPORT_DIR`. Run `chmod +x export-app` to make
-   it executable.
-3. Leave `HEALTHCHECKS_APPLICATION_EXPORT_URL` blank if you are leaving
-   alerts off. The example writes to a local repository, so it omits
-   `rclone_config`.
-4. Run the renderer command under [Update backup jobs](#update-backup-jobs).
-   For a new repository, run
-   `docker compose run --rm backup init application-export` once. Apply the
-   Compose command in that section and check the logs after the backup runs.
-
-An export-only job can omit `paths`. If you also want raw files in the same
-snapshot, list their mounted container paths under `paths`. An exporter that
-fetches data from an API may need no source mounts.
-
-</details>
-
-<details>
-<summary>Keep all snapshots or set a retention policy</summary>
-
-> [!CAUTION]
-> Retention can permanently delete existing snapshots after the next verified
-> backup. Check which restore points you need before you enable or shorten it.
-
-The `files` example omits `retention` and keeps every verified snapshot.
-The export example keeps daily and weekly snapshots:
-
-```json
-"retention": { "daily": 7, "weekly": 4 }
-```
-
-Omit tiers you do not use. Their counts default to zero. The supported tiers
-are `daily`, `weekly`, `fortnightly`, `monthly`, and `yearly`. An empty
-object keeps everything and overrides a shared retention default. Apply
-the change using [Update backup jobs](#update-backup-jobs).
-
-</details>
-
-<details>
-<summary>Get backup alerts from Healthchecks.io</summary>
-
-1. [Create a Healthchecks.io check](https://healthchecks.io/docs/configuring_checks/)
-   for the job. Match its schedule and timezone. Allow grace time for both
-   the backup and any jobs ahead of it.
-2. Choose a notification channel. Copy the base HTTPS ping URL from the
-   check, without appending `/start` or `/fail`.
-3. Put the URL in `HEALTHCHECKS_URL` in `.env` for the `files` job.
-   The example already points `healthchecks_url_env` to that variable.
-   Recreate the container after changing `.env`:
-
-   ```sh
-   docker compose up -d --force-recreate backup
-   ```
-
-4. After the backup finishes, confirm that the check shows a successful ping.
-
-Use one check and variable per monitored job. The base HTTPS ping URL is the
-only credential needed. A blank or unset URL leaves alerts off.
-[Healthchecks.io ping API](https://healthchecks.io/docs/http_api/)
-
-</details>
