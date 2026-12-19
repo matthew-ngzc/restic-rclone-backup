@@ -58,6 +58,17 @@ restic restore SNAPSHOT_ID --target /path/to/private-restore --verify
 
 After verifying the restored files, follow the application's recovery instructions for its export and files.
 
+## Test locally
+
+Build the image, then run the smoke test with Docker available.
+
+```sh
+docker build -t restic-rclone-backup:local .
+python3 tests/smoke.py restic-rclone-backup:local
+```
+
+The test runs scheduled jobs against disposable local rclone repositories, verifies that a failed job leaves later jobs runnable, and restores backed-up files. It uses no Google Drive credentials.
+
 ## Release
 
 Build for Linux ARM64 for the Pi and Linux AMD64 if x86 hosts will use the same tag. The consumer can pin a reviewed release tag or digest in Compose. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
