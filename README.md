@@ -23,11 +23,19 @@ mkdir -p "$HOME/app-backup/config" "$HOME/app-backup/credentials" "$HOME/app-bac
 cd "$HOME/app-backup"
 ```
 
-The container runs as UID:GID `1000:1000`. If your Linux user has different IDs,
-set `user: "1001:1001"` using the values from `id -u` and `id -g`. In that
-case, mount a host directory owned by that user at `/state` in place of the
-named volume. The container needs read access to source files and write access
-to its state, credentials, and restore directories.
+The container runs as UID:GID `1000:1000` by default. If your Linux user has
+different IDs, put `BACKUP_UID` and `BACKUP_GID` in the Compose `.env` file
+using the values from `id -u` and `id -g`. For example:
+
+```dotenv
+BACKUP_UID=1001
+BACKUP_GID=1001
+```
+
+With an override, create a `state` directory owned by that user and change
+`backup-state:/state` to `./state:/state`. The container needs read access
+to source files and write access to its state, credentials, and restore
+directories.
 
 Save a unique Restic password in your password manager and as one line in
 `credentials/restic-password`. Set the file to mode `0600`. If you're using an
@@ -59,6 +67,7 @@ with the existing host directory you want to back up.
 services:
   backup:
     image: ghcr.io/matthew-ngzc/restic-rclone-backup:0.1.0
+    user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"
     init: true
     restart: unless-stopped
     environment:
