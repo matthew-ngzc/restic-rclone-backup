@@ -1,7 +1,9 @@
 import unittest
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
+from unittest.mock import patch
 
-from runner import Retention, retention_ids, retention_policy
+from runner import Retention, expire, retention_ids, retention_policy
 
 
 def snapshot(identifier, timestamp):
@@ -35,6 +37,15 @@ class RetentionTests(unittest.TestCase):
 
     def test_explicit_zero_daily_retention_is_allowed(self):
         self.assertEqual(retention_policy({"daily": 0}), Retention())
+
+    def test_all_zero_retention_skips_forget_and_prune(self):
+        job = SimpleNamespace(retention=Retention())
+
+        with patch("runner.restic") as restic, patch("runner.list_snapshots") as snapshots:
+            expire(job, ZoneInfo("UTC"), [])
+
+        restic.assert_not_called()
+        snapshots.assert_not_called()
 
     def test_explicit_daily_and_weekly_policy_keeps_legacy_windows(self):
         complete = [
