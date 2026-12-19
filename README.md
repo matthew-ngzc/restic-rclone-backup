@@ -202,35 +202,70 @@ only credential needed. A blank or unset URL leaves alerts off.
 
 ## Step 3. Set up the file job in services.json
 
-**3a.** Put a sample file in the example source directory.
+**3a.** Create a test file called `sample.txt`. You can back up and restore
+this file to check the setup before using your own data. If you already have
+a folder you want to back up, skip this command and point the job at that
+folder in 3b.
 
 ```sh
 printf 'My first backup\n' > source-files/sample.txt
 ```
 
-**3b.** Open the [example `services.json`](examples/services.json). Set
-`timezone` to your timezone and `schedule` to a local time in `HH:MM`
-format. For the first run, you can keep the other example values.
+**3b.** Open `services.json` in your backup directory.
 
 ```sh
 nano services.json
 ```
 
-The example job is named `files`. Its source mount and schedule look like this:
+The [example file](examples/services.json) contains one job named `files`.
 
 ```json
 {
-  "schedule": "03:00",
-  "mounts": {
-    "/sources/files": "./source-files"
+  "hostname": "backup-host",
+  "timezone": "UTC",
+  "repository_root": "rclone:backup-drive:Backups/backup-host",
+  "shared_mounts": [
+    { "source": "./config/jobs.json", "target": "/config/jobs.json" },
+    { "source": "./credentials", "target": "/credentials", "writable": true },
+    { "source": "./state", "target": "/state", "writable": true },
+    { "source": "./restore", "target": "/restore", "writable": true },
+    { "source": "./repositories", "target": "/repositories", "writable": true }
+  ],
+  "jobs": {
+    "files": {
+      "schedule": "03:00",
+      "rclone_config": "/credentials/rclone.conf",
+      "healthchecks_url_env": "HEALTHCHECKS_URL",
+      "mounts": { "/sources/files": "./source-files" },
+      "initialize": true
+    }
   }
 }
 ```
 
-The **left side** is the path inside the container. The **right side** is the
-folder on your host. The renderer mounts it read-only and uses the container
-path as the backup source. Change the right side when you are ready to back
-up a real folder.
+Change the settings that apply to you:
+
+- **Backup source.** In `mounts`, the left side is the path inside the
+  container and the right side is the path on your host. Keep
+  `"/sources/files": "./source-files"` for the test file. To back up an
+  existing folder, change the right side, for example
+  `"/sources/files": "/srv/documents"`. The job receives read-only access.
+- **Time and timezone.** Set `timezone` to your timezone, such as
+  `"Europe/Berlin"`. Set `schedule` to the local time you want, such as
+  `"22:30"` for 10:30 p.m.
+- **Host and destination.** Set `hostname` to a name you recognize in the
+  snapshot list. Change `repository_root` to pick the remote and folder.
+  The example appends the job name to that root, so `files` writes to
+  `rclone:backup-drive:Backups/backup-host/files`.
+- **Existing repository.** Remove `"initialize": true` and use the
+  repository’s original password in `.env`. Keep the setting for a new
+  repository that you want the job to create.
+- **Retention.** The example keeps all verified snapshots. To keep a limited
+  history, add one of the [retention settings](#retention) below to the job.
+
+Leave `shared_mounts` as shown for this setup. The entries give the
+container access to its config, credentials, state, restores, and local
+repositories.
 
 <details>
 <summary>How to write another job and choose a repository</summary>
@@ -253,9 +288,7 @@ The renderer appends the job name to `repository_root` unless the job sets
 `repository` itself. With the example values, the full destination is
 `rclone:backup-drive:Backups/backup-host/files`.
 
-The example includes `"initialize": true` so the first backup can create a
-new repository. If you target an existing repository, remove `initialize`
-and use that repository's password. Keep a separate destination per job.
+Use a separate repository for each job.
 
 </details>
 
@@ -264,23 +297,49 @@ and use that repository's password. Keep a separate destination per job.
 Omit `retention` to keep every verified snapshot. The `files` example uses this default.
 
 <details>
-<summary>Keep all snapshots or set a retention policy</summary>
+<summary>See examples for three daily backups or daily and weekly backups</summary>
 
 > [!CAUTION]
 > Retention can permanently delete existing snapshots after the next verified
 > backup. Check which restore points you need before you enable or shorten it.
 
-To keep only daily snapshots, add `"retention": { "daily": 7 }` to the job.
-To keep daily and weekly snapshots, use the settings from the export example:
+Add the `retention` property inside `jobs.files`, beside `schedule` and
+`mounts`. If you add it after `initialize`, put a comma after `true`.
+Each snippet below shows the retention property inside a JSON object.
+
+**Keep the last three days of backups.**
 
 ```json
-"retention": { "daily": 7, "weekly": 4 }
+{
+  "retention": { "daily": 3 }
+}
 ```
 
-Omit tiers you do not use. Their counts default to zero. The supported tiers
-are `daily`, `weekly`, `fortnightly`, `monthly`, and `yearly`. An empty
-object keeps everything and overrides a shared retention default. Apply
-the change using [Update backup jobs](#update-backup-jobs).
+This keeps the newest verified snapshot per calendar day for three days,
+counting from the date of the latest verified snapshot. If your latest
+backup is Thursday, it keeps Thursday, Wednesday, and Tuesday when there
+is a snapshot for each day. It does not fill a missed day with an older one.
+
+**Keep four daily snapshots and two weekly snapshots.**
+
+```json
+{
+  "retention": { "daily": 4, "weekly": 2 }
+}
+```
+
+This keeps one snapshot per day for the latest four calendar days. It then
+keeps the newest eligible snapshot from each of the two most recent
+Monday–Sunday weeks with backups outside those four days. With a backup
+every day through Thursday, that means Monday through Thursday plus the
+previous two Sundays. In this example the weekly snapshots are four and
+eleven days old. Their age depends on when the backups ran.
+
+Retention uses the timezone in `services.json`. Omit tiers you do not use.
+Their counts default to zero. The supported tiers are `daily`, `weekly`,
+`fortnightly`, `monthly`, and `yearly`. Use `"retention": {}` to override
+a shared retention default and keep everything. Apply the change using
+[Update backup jobs](#update-backup-jobs).
 
 </details>
 
