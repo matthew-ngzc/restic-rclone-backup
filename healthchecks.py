@@ -9,11 +9,13 @@ from urllib.request import urlopen
 logger = logging.getLogger(__name__)
 
 
-def read_ping_url(job_name, url_file):
-    if url_file is None:
+def read_ping_url(job_name, url_file, *, url=None):
+    if url is None and url_file is None:
         return None
     try:
-        url = Path(url_file).read_text().strip().rstrip("/")
+        if url is None:
+            url = Path(url_file).read_text()
+        url = url.strip().rstrip("/")
         parts = urlsplit(url)
         if (
             parts.scheme != "https"
@@ -43,8 +45,8 @@ def ping(job_name, url, event):
 
 
 @contextmanager
-def monitor(job_name, url_file):
-    url = read_ping_url(job_name, url_file)
+def monitor(job_name, url_file, *, url=None):
+    url = read_ping_url(job_name, url_file, url=url)
     ping(job_name, url, "start")
     try:
         yield

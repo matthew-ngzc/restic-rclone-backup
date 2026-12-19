@@ -7,7 +7,7 @@ import shutil
 import signal
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -19,6 +19,7 @@ from schedule import serve
 STATE = Path("/state")
 CONFIG = Path("/config/jobs.json")
 JOB_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 SNAPSHOT_ID = re.compile(r"[a-f0-9]{64}")
 FORTNIGHT_START = date(1970, 1, 5)
 
@@ -42,13 +43,16 @@ class Job:
     hostname: str
     schedule: time
     repository: str
-    password_file: str
+    password_file: str | None
     rclone_config: str | None
     paths: list[str]
     export_command: list[str]
     retention: Retention
     initialize: bool
     healthchecks_url_file: str | None = None
+    password_env: str | None = None
+    healthchecks_url_env: str | None = None
+    credential_env_names: frozenset[str] = frozenset()
 
     @property
     def ready(self):
@@ -63,6 +67,19 @@ def text(value, label):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{label} must be a nonempty string")
     return value
+
+
+def env_name(value, label):
+    if value is None:
+        return None
+    if not ENV_NAME.fullmatch(text(value, label)):
+        raise ValueError(f"{label} must be an environment variable name")
+    return value
+
+
+def env_value(name):
+    value = os.environ.get(name) if name else None
+    return value if value and value.strip() else None
 
 
 def strings(value, label):
@@ -119,14 +136,25 @@ def load_config(path):
         healthchecks_file = spec.get("healthchecks_url_file")
         if healthchecks_file is not None:
             healthchecks_file = text(healthchecks_file, "healthchecks_url_file")
+        healthchecks_env = env_name(spec.get("healthchecks_url_env"), "healthchecks_url_env")
+        password_file = spec.get("password_file")
+        if password_file is not None:
+            password_file = text(password_file, "password_file")
+        password_env = env_name(spec.get("password_env"), "password_env")
+        if password_file is None and password_env is None:
+            raise ValueError(f"{name}: provide password_file or password_env")
         jobs[name] = Job(
-            name, hostname, schedule, repository,
-            text(spec["password_file"], "password_file"), rclone_config, paths, export,
-            retention, initialize, healthchecks_file,
+            name, hostname, schedule, repository, password_file, rclone_config,
+            paths, export, retention, initialize, healthchecks_file,
+            password_env, healthchecks_env,
         )
     if not jobs:
         raise ValueError("Configure at least one backup job")
-    return jobs, zone
+    credential_env_names = frozenset(
+        env for job in jobs.values() for env in (job.password_env, job.healthchecks_url_env)
+        if env is not None
+    )
+    return {name: replace(job, credential_env_names=credential_env_names) for name, job in jobs.items()}, zone
 
 
 class ResticError(RuntimeError):
@@ -135,11 +163,25 @@ class ResticError(RuntimeError):
         super().__init__(f"restic {operation} exited with status {status}")
 
 
+def child_environment(job):
+    ignored = job.credential_env_names | {
+        "RESTIC_PASSWORD", "RESTIC_PASSWORD_FILE", "RESTIC_PASSWORD_COMMAND",
+    }
+    return {name: value for name, value in os.environ.items() if name not in ignored}
+
+
 def restic(job, *args, cwd=None):
-    env = os.environ.copy()
+    env = child_environment(job)
+    password = env_value(job.password_env)
     if job.rclone_config:
         env["RCLONE_CONFIG"] = job.rclone_config
-    command = ["restic", "--repo", job.repository, "--password-file", job.password_file]
+    command = ["restic", "--repo", job.repository]
+    if password is not None:
+        env["RESTIC_PASSWORD"] = password
+    elif job.password_file is not None:
+        command.extend(["--password-file", job.password_file])
+    else:
+        raise ValueError(f"{job.name}: set {job.password_env} or configure a password_file")
     result = subprocess.run(command + list(args), cwd=cwd, env=env, capture_output=True)
     if result.returncode:
         raise ResticError(args[0], result.returncode)
@@ -213,7 +255,7 @@ def collect(job, stage):
         if not Path(source).exists():
             raise ValueError(f"Backup source is unavailable: {source}")
     if job.export_command:
-        env = os.environ | {"BACKUP_EXPORT_DIR": str(stage / "export")}
+        env = child_environment(job) | {"BACKUP_EXPORT_DIR": str(stage / "export")}
         (stage / "export").mkdir(mode=0o700)
         result = subprocess.run(job.export_command, cwd=stage, env=env, capture_output=True)
         if result.returncode:
@@ -229,7 +271,7 @@ def collect(job, stage):
 def run_job(job, zone):
     with (STATE / "runner.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with monitor(job.name, job.healthchecks_url_file):
+        with monitor(job.name, job.healthchecks_url_file, url=env_value(job.healthchecks_url_env)):
             backup(job, zone)
 
 
