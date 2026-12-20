@@ -12,6 +12,6 @@
       "daily": 7,
       "weekly": 4
     },
-    "healthchecks_url_file": "/credentials/application-healthchecks-url"
+    "healthchecks_url_env": "HEALTHCHECKS_APPLICATION_EXPORT_URL"
   }
 }

@@ -22,7 +22,6 @@ def docker(*arguments: str, check: bool = True, **kwargs):
 
 
 def write_config(config_dir: Path) -> None:
-    (config_dir / "password").write_text("smoke-test-password\n", encoding="ascii")
     (config_dir / "rclone.conf").write_text("[local]\ntype = local\n", encoding="ascii")
     config = {
         "hostname": "smoke-host",
@@ -33,7 +32,6 @@ def write_config(config_dir: Path) -> None:
             "missing": {
                 "schedule": "00:00",
                 "repository": "rclone::local:/state/repos/missing",
-                "password_file": "/config/password",
                 "rclone_config": "/config/rclone.conf",
                 "paths": ["/input/missing"],
                 "retention": {"daily": 1, "weekly": 0},
@@ -42,7 +40,6 @@ def write_config(config_dir: Path) -> None:
             "alpha": {
                 "schedule": "00:00",
                 "repository": "rclone::local:/state/repos/alpha",
-                "password_file": "/config/password",
                 "rclone_config": "/config/rclone.conf",
                 "paths": ["/input/source"],
                 "retention": {"daily": 1, "weekly": 0},
@@ -51,7 +48,6 @@ def write_config(config_dir: Path) -> None:
             "beta": {
                 "schedule": "00:00",
                 "repository": "rclone::local:/state/repos/beta",
-                "password_file": "/config/password",
                 "rclone_config": "/config/rclone.conf",
                 "paths": ["/input/source"],
                 "retention": {"daily": 1, "weekly": 0},
@@ -82,6 +78,9 @@ def run_smoke(image: str) -> None:
         (source / "hello.txt").write_text("smoke fixture\n", encoding="utf-8")
         (source / "nested" / "data.txt").write_text("nested fixture\n", encoding="utf-8")
         write_config(config)
+        env = root / ".env"
+        env.touch(mode=0o600)
+        env.write_text("RESTIC_PASSWORD=smoke-test-password\n", encoding="ascii")
 
         command = [
             "docker",
@@ -92,6 +91,8 @@ def run_smoke(image: str) -> None:
             uid_gid,
             "--network",
             "none",
+            "--env-file",
+            str(env),
             "-v",
             f"{config}:/config:ro",
             "-v",
@@ -149,13 +150,13 @@ def run_smoke(image: str) -> None:
                 f"{restore}:/restore",
                 "-e",
                 "RCLONE_CONFIG=/config/rclone.conf",
+                "--env-file",
+                str(env),
                 "--entrypoint",
                 "restic",
                 image,
                 "--repo",
                 "rclone::local:/state/repos/alpha",
-                "--password-file",
-                "/config/password",
                 "--no-lock",
                 "restore",
                 "latest",
