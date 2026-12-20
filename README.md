@@ -202,8 +202,8 @@ only credential needed. A blank or unset URL leaves alerts off.
 
 ## Step 3. Set up the file job in services.json
 
-**3a.** Choose an existing folder on the backup host that you want to
-back up. The container user needs permission to read it.
+**3a.** Choose the files or folders you want to back up. The container user
+needs permission to read them.
 
 **3b.** Open `services.json` in your backup directory.
 
@@ -241,8 +241,9 @@ Change the settings that apply to you:
 
 - **Backup source.** In `mounts`, the left side is the path inside the
   container and the right side is the path on your host. Replace the example
-  `/srv/documents` with the folder you chose, such as
-  `"/sources/files": "/mnt/data/photos"`. The job receives read-only access.
+  `/srv/documents` with a path you chose, such as
+  `"/sources/files": "/mnt/data/photos"`. Add a mount for each source, or
+  [list selected paths inside a folder](#choose-specific-files-and-folders).
 - **Time and timezone.** Set `timezone` to your timezone, such as
   `"Europe/Berlin"`. Set `schedule` to the local time you want, such as
   `"22:30"` for 10:30 p.m.
@@ -259,6 +260,39 @@ Change the settings that apply to you:
 Leave `shared_mounts` as shown for this setup. The entries give the
 container access to its config, credentials, state, restores, and local
 repositories.
+
+### Choose specific files and folders
+
+<details>
+<summary>Back up a list of paths or a whole folder</summary>
+
+By default, the job backs up each source in `mounts`. Set `paths` to select
+specific files or folders inside those mounts. For example, to back up
+`Testing/Files/` and `Testing/Box.txt`, use these settings on the job:
+
+```json
+{
+  "mounts": {
+    "/sources/Testing": "./Testing"
+  },
+  "paths": [
+    "/sources/Testing/Files",
+    "/sources/Testing/Box.txt"
+  ]
+}
+```
+
+`./Testing` is on the host, beside `docker-compose.yml`. The container can
+read that folder. The paths in the list are inside the container and must
+exist when the job runs. Restic backs up the contents of `Files/` and the
+single file `Box.txt`. It skips other items in `Testing/`. To limit what the
+container can read, mount each source individually and omit `paths`.
+
+Use literal paths in the job's `paths` list. Restic itself also supports
+pattern filters such as `--exclude '*.tmp'`. Those flags are available when
+running [Restic directly](https://restic.readthedocs.io/en/stable/040_backup.html#excluding-files).
+
+</details>
 
 <details>
 <summary>How to write another job and choose a repository</summary>
